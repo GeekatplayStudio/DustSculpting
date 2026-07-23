@@ -1,98 +1,87 @@
-# vinext-starter
+# DustForge
 
-A clean full-stack starter running on
-[vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
-Drizzle support.
+![DustForge particle sculpting interface](public/og.png)
 
-## Prerequisites
+DustForge is an experimental real-time particle sculpting interface. It renders
+and manipulates a volumetric point cloud in the browser, records brush strokes
+as an editable event stream, and presents the result as a replayable workflow.
 
-- Node.js `>=22.13.0`
+The current release is a polished interaction prototype. Particle state and
+history live in browser memory and reset when the page reloads; the “durable”
+workflow UI demonstrates the intended product model rather than persisted
+storage.
 
-## Quick Start
+## Features
+
+- 12 particle tools: Magnet, Repel, Pinch, Vortex, Noise, Wind, Gravity, Heat,
+  Freeze, Tint, Grow, and Vapor
+- Adjustable brush radius, force, depth haze, and particle count
+- Orbit, pan, zoom, grid, and camera-reset controls
+- Undo, redo, scrub, and replay for the in-memory stroke history
+- Responsive canvas rendering for 800–10,000 particles
+- Server-rendered application shell with Open Graph metadata
+- Cloudflare Worker and OpenAI Sites-compatible build output
+- Optional Drizzle/D1 scaffolding for future persistence
+
+## Quick start
+
+Requirements:
+
+- Node.js 22.13 or newer
+- npm
 
 ```bash
+git clone https://github.com/GeekatplayStudio/DustSculpting.git
+cd DustSculpting
 npm install
 npm run dev
-npm run build
 ```
 
-This starter does not use `wrangler.jsonc`.
+Open the local URL printed by Vite. For controls and tool shortcuts, see the
+[user guide](docs/USER_GUIDE.md).
 
-## Included Shape
+## Commands
 
-- edit site code under `app/`
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start the vinext/Vite development server |
+| `npm run build` | Create the production build in `dist/` |
+| `npm start` | Run the production build locally |
+| `npm test` | Build and run the rendered HTML smoke test |
+| `npm run lint` | Run ESLint |
+| `npm run db:generate` | Generate Drizzle migrations after schema changes |
+| `npm audit` | Check installed dependencies for known vulnerabilities |
 
-## Workspace Auth Headers
+## Documentation
 
-OpenAI workspace sites can read the current user's email from
-`oai-authenticated-user-email`.
+- [User guide](docs/USER_GUIDE.md) — tools, camera controls, and history
+- [Development guide](docs/DEVELOPMENT.md) — local setup, commands, and testing
+- [Architecture](docs/ARCHITECTURE.md) — rendering, state, build, and data flow
+- [Deployment guide](docs/DEPLOYMENT.md) — production and Cloudflare/Sites notes
+- [Contributing](CONTRIBUTING.md) — contribution workflow and quality checks
+- [Security policy](SECURITY.md) — supported version and vulnerability reporting
 
-SIWC-authenticated workspace sites may also receive
-`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
-`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
-`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
+## Technology
 
-Treat the full name as optional and fall back to email when it is absent:
+DustForge uses React 19, Next.js 16 APIs through
+[vinext](https://github.com/cloudflare/vinext), Vite 8, TypeScript, the
+Cloudflare Vite plugin, and a Canvas 2D particle renderer. Drizzle ORM and D1
+support are scaffolded but are not used by the current sculpting experience.
 
-```tsx
-import { headers } from "next/headers";
+## Project status
 
-export default async function Home() {
-  const requestHeaders = await headers();
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
+This project is an experimental prototype. Current limitations include:
 
-  const displayName = fullName ?? email;
-  // ...
-}
-```
+- no saved projects or server-side particle persistence
+- no import/export format
+- no collaborative editing
+- no WebGL/GPU compute pipeline; the “GPU POINTS” label is product UI copy
+- the Share and Details controls are visual placeholders
 
-## Optional Dispatch-Owned ChatGPT Sign-In
+See [Architecture](docs/ARCHITECTURE.md) for the boundary between implemented
+behavior and future infrastructure.
 
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
-optional or required ChatGPT sign-in:
+## License
 
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
-  anonymous visitors through Sign in with ChatGPT.
-- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in
-  or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because
-  they depend on per-request identity headers.
-
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
-OAuth cookies, and identity header injection. Do not implement app routes for
-those reserved paths. Routes that do not import and call the helper remain
-anonymous-compatible.
-
-SIWC establishes identity only; it does not prove workspace membership. Use the
-Sites hosting platform's access policy controls for workspace-wide restrictions,
-or enforce explicit server-side membership or allowlist checks.
-
-Use SIWC for account pages, user-specific dashboards, saved records, and write
-actions tied to the current ChatGPT user. Leave public content anonymous.
-
-## Useful Commands
-
-- `npm run dev`: start local development
-- `npm run build`: verify the vinext build output
-- `npm test`: build the starter and verify its rendered loading skeleton
-- `npm run db:generate`: generate Drizzle migrations after schema changes
-
-## Learn More
-
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+No license has been granted yet. Unless a license file is added, copyright
+remains with the project owner.

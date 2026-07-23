@@ -97,7 +97,7 @@ export default function DustForge() {
   const applyBrushRef = useRef<(x: number, y: number) => number>(() => 0);
   const eventsRef = useRef<Stroke[]>(INITIAL_EVENTS);
   const eventIndexRef = useRef(INITIAL_EVENTS.length);
-  const startedAtRef = useRef(Date.now());
+  const startedAtRef = useRef<number | null>(null);
   const [tool, setTool] = useState<Tool>("magnet");
   const [radius, setRadius] = useState(112);
   const [strength, setStrength] = useState(34);
@@ -122,6 +122,7 @@ export default function DustForge() {
   useEffect(() => { gridVisibleRef.current = gridVisible; }, [gridVisible]);
   useEffect(() => { eventsRef.current = events; }, [events]);
   useEffect(() => { eventIndexRef.current = eventIndex; }, [eventIndex]);
+  useEffect(() => { startedAtRef.current = Date.now(); }, []);
 
   const chooseTool = useCallback((next: Tool) => {
     setTool(next);
@@ -214,9 +215,9 @@ export default function DustForge() {
     const screenToWorld = (px: number, py: number, w: number, h: number) => {
       const camera = cameraRef.current;
       const scale = Math.min(w, h) * .36 * camera.zoom * .84;
-      let x = (px - w * .5 - camera.panX) / scale;
-      let y = (py - h * .47 - camera.panY) / scale;
-      let z = (Math.random() - .5) * .3;
+      const x = (px - w * .5 - camera.panX) / scale;
+      const y = (py - h * .47 - camera.panY) / scale;
+      const z = (Math.random() - .5) * .3;
       const cp = Math.cos(-camera.pitch), sp = Math.sin(-camera.pitch);
       const y1 = y * cp - z * sp;
       const z1 = y * sp + z * cp;
@@ -482,8 +483,8 @@ export default function DustForge() {
   useEffect(() => {
     if (!isPlaying) return;
     if (eventIndex >= events.length) {
-      setIsPlaying(false);
-      return;
+      const stopTimer = window.setTimeout(() => setIsPlaying(false), 0);
+      return () => clearTimeout(stopTimer);
     }
     const timer = window.setTimeout(() => {
       setEventIndex((value) => Math.min(events.length, value + 1));
@@ -510,7 +511,7 @@ export default function DustForge() {
     if (!wasSculpting) return;
     const box = canvasRef.current?.getBoundingClientRect();
     if (!box) return;
-    const elapsed = (Date.now() - startedAtRef.current) / 1000;
+    const elapsed = (Date.now() - (startedAtRef.current ?? Date.now())) / 1000;
     const next: Stroke = {
       id: eventsRef.current.length + 1,
       tool: toolRef.current,
