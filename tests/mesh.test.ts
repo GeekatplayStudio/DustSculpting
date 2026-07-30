@@ -28,6 +28,16 @@ function edgeUseCounts(faces: [number, number, number][]) {
   return counts;
 }
 
+function vertexDegrees(mesh: ReturnType<typeof buildSolidMesh>) {
+  const neighbors = Array.from({ length: mesh.vertices.length }, () => new Set<number>());
+  for (const [a, b, c] of mesh.faces) {
+    neighbors[a].add(b); neighbors[a].add(c);
+    neighbors[b].add(a); neighbors[b].add(c);
+    neighbors[c].add(a); neighbors[c].add(b);
+  }
+  return neighbors.map((items) => items.size);
+}
+
 test("solid mesh is closed and high density produces more polygons", () => {
   const points = spherePoints(1200);
   const studio = buildSolidMesh(points, 32, 3);
@@ -43,6 +53,19 @@ test("solid mesh is closed and high density produces more polygons", () => {
   const edgeCounts = edgeUseCounts(studio.faces);
   assert.ok(edgeCounts.size > 0);
   assert.ok([...edgeCounts.values()].every((uses) => uses === 2), "every mesh edge should be shared by exactly two triangles");
+});
+
+test("solid mesh has even topology without pinched top or bottom poles", () => {
+  const mesh = buildSolidMesh(spherePoints(1800), 112, 8);
+  const degrees = vertexDegrees(mesh);
+  const radii = mesh.vertices.map((vertex) =>
+    Math.sqrt(vertex.x ** 2 + vertex.y ** 2 + vertex.z ** 2)
+  );
+
+  assert.ok(Math.max(...degrees) <= 8, "no pole should collect an entire ring of triangles");
+  assert.ok(Math.min(...degrees) >= 3, "every surface vertex should remain connected");
+  assert.ok(Math.min(...radii) > .7, "smoothing should not squash the top or bottom inward");
+  assert.ok(Math.max(...radii) < 1, "the sampled sphere should retain its intended outer scale");
 });
 
 test("OBJ and STL exports include every generated face", () => {

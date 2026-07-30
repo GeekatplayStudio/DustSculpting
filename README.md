@@ -13,10 +13,16 @@ storage.
 
 ## Features
 
-- 12 particle tools: Magnet, Repel, Pinch, Vortex, Noise, Wind, Gravity, Heat,
-  Freeze, Tint, Grow, and Vapor
+- 13 particle tools: Magnet, Repel, Pinch, Vortex, Noise, Wind, Air Hose,
+  Gravity, Heat, Freeze, Tint, Grow, and Vapor
 - Adjustable brush radius, force, depth haze, and particle count
 - Orbit, pan, zoom, grid, and camera-reset controls
+- Persistent movable 3D gravity, repulsion, speaker, and directional sound
+  effectors with precise X/Y/Z positioning
+- Stackable global attractor, repulsor, spinner, and galaxy fields with
+  critical-mass bursts
+- Music-reactive particle color, vibration, wavelength trails, and WebM video
+  recording
 - Undo, redo, scrub, and replay for the in-memory stroke history
 - Responsive canvas rendering for 800–10,000 particles
 - Watertight solid mesh generation with density and volume-preserving smoothing controls

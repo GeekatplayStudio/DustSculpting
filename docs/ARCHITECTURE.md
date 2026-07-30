@@ -35,15 +35,20 @@ require authentication.
 ## Particle engine
 
 `app/DustForge.tsx` creates particles with normalized 3D positions, velocity,
-hue, temperature, frozen amount, size, and life. A
+hue, temperature, frozen amount, size, life, force color, sound color, and
+frequency resonance. A
 `requestAnimationFrame` loop:
 
 1. Moves the current particle count toward the selected target.
 2. Applies damping and a soft radial constraint.
 3. Transforms particles through yaw, pitch, zoom, and pan.
 4. Sorts projected points by depth.
-5. Draws atmosphere, grid, glow, particles, trails, fog, and brush feedback.
-6. Periodically reports FPS and particle count to React state.
+5. Applies persistent local effectors, combined global fields, audio waves,
+   critical-mass bursts, and capped softened gravity.
+6. Draws atmosphere, grid, glow, particles, wavelength trails, fog, and brush
+   feedback.
+7. Periodically reports FPS, particle count, sound level, and cluster load to
+   React state.
 
 The renderer uses Canvas 2D. Particle arrays and high-frequency camera/pointer
 values use refs so frame updates do not cause React renders.
@@ -63,16 +68,32 @@ output scale.
 
 ## Interaction model
 
-Pointer input has four modes:
+Pointer input has five modes:
 
 - `idle`
 - `sculpt`
 - `orbit`
 - `pan`
+- `moveEmitter`
 
-A left press begins sculpting unless the mouse button or modifier selects a
-camera gesture. Brush effects update velocity or particle properties for points
-inside a screen-space radius. Grow and Vapor alter the particle array itself.
+A left press begins sculpting unless the pointer hits an effector marker or a
+mouse button/modifier selects a camera gesture. Effector dragging preserves the
+initial cursor-to-marker offset, preventing the object or viewport from
+snapping when movement begins. Right-clicking a visible marker removes that
+effector; right-dragging elsewhere orbits. Precise X/Y/Z controls update the
+same world-space object state.
+
+Brush effects update velocity or particle properties for points inside a
+screen-space radius. Grow and Vapor alter the particle array itself. Persistent
+local effectors use capped, softened inverse-square forces. Global attractor,
+repulsor, spinner, and galaxy modes are independent toggles whose acceleration
+contributions are combined and capped before particle integration.
+
+The audio subsystem uses a Web Audio analyser for frequency energy, maps low
+frequencies to red and high frequencies to blue, and feeds radial speakers,
+directional sound cannons, vibration, and wavelength trails. Canvas recording
+uses `captureStream` and `MediaRecorder`, adding the loaded audio stream when
+available.
 
 When a sculpt gesture ends, a summary event is appended to React state. The
 event timeline supports branching: sculpting after undo drops events beyond the

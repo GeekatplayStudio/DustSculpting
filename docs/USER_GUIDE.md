@@ -15,6 +15,7 @@ Select a tool from the left rail, then left-drag over the particle volume.
 | Vortex | `V` | Add a rotating force |
 | Noise | `T` | Add turbulent motion |
 | Wind | `W` | Push particles in the drag direction |
+| Air Hose | `B` | Project a directed steady, pulsed, or turbulent air stream |
 | Gravity | `G` | Pull particles downward |
 | Heat | `H` | Add warm color and upward motion |
 | Freeze | `F` | Slow particles in the brush region |
@@ -34,13 +35,68 @@ to the new target over several frames.
 
 | Input | Action |
 | --- | --- |
-| Right-drag or `Alt` + left-drag | Orbit |
+| Right-drag away from an effector or `Alt` + left-drag | Orbit |
 | Middle-drag or `Shift` + left-drag | Pan |
 | Mouse wheel | Zoom |
 | `0` | Reset camera |
 
 The viewport buttons also reset the camera, toggle the grid, and zoom in or out.
 The top-right readout reports zoom, yaw, and pitch.
+
+## Particle display and trails
+
+The Dynamics controls can color particles by their base material, speed, or
+the force currently affecting them. Points, Glow, and Vector modes provide
+different motion views.
+
+Particle trails have independent intensity and length controls. Music-reactive
+trails use a restrained wave shape: low/red frequencies produce longer curves
+and high/blue frequencies produce shorter curves without obscuring the primary
+direction of travel.
+
+## Persistent 3D effectors
+
+The 3D Effectors section places forces that remain in the scene:
+
+- **Gravity** attracts nearby particles.
+- **Repel** pushes nearby particles away.
+- **Speaker** sends radial music-frequency waves.
+- **Cannon** projects sound pressure and vortex motion toward the scene center.
+
+Choose an effector type and left-click the viewport to place it. Click an
+existing visible marker to select it, then drag without releasing to move it on
+the current camera-facing plane. The Placed Effectors list is useful when
+markers overlap. Once selected, the X, Y, and Z controls set its exact
+world-space position. Moving a Cannon automatically updates its direction
+toward the center.
+
+Right-click a visible marker to remove it. You can also right-click its Placed
+Effectors entry or use **Remove Selected**. Hiding field markers leaves all
+forces active and produces a clean viewport for video recording.
+
+## Combined global fields
+
+Global fields originate at the center of the volume. Attract, Repel, Spin, and
+Galaxy are independent toggles, so any combination can run at the same time.
+For example, Attract + Spin creates a controlled orbit, while Galaxy + Repel
+creates a rotating center with outward pressure. The global strength applies to
+the combined result and internal acceleration limits prevent stacked fields
+from destabilizing the preview.
+
+Cluster Size sets the region used to measure accumulated mass. When
+Critical-mass Burst is armed and the selected field combination can collect
+particles, reaching the Critical Mass threshold triggers an outward explosion.
+Explosion Power controls its impulse.
+
+## Music and video
+
+Load an audio file, press Play, and enable 3D Force to drive particle color,
+vibration, and sound fields from the frequency spectrum. Sensitivity changes
+the global audio response; Speaker Gain controls placed speakers and cannons.
+Low frequencies are mapped toward red and high frequencies toward blue.
+
+**Record Video** captures the canvas to WebM. Hide field markers first when you
+want only the sculpture, particles, trails, and active forces in the recording.
 
 ## Solidify and export
 

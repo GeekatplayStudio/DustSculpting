@@ -4,13 +4,35 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { buildSolidMesh, meshToObj, meshToStl, type SolidMesh } from "./mesh";
 
 type Tool =
-  | "magnet" | "push" | "pinch" | "vortex" | "turbulence" | "wind"
+  | "magnet" | "push" | "pinch" | "vortex" | "turbulence" | "wind" | "hose"
   | "gravity" | "heat" | "freeze" | "paint" | "grow" | "erase";
-type PointerMode = "idle" | "sculpt" | "orbit" | "pan";
+type PointerMode = "idle" | "sculpt" | "orbit" | "pan" | "moveEmitter";
+type FlowMode = "constant" | "pulse" | "turbulent";
+type ColorMode = "material" | "velocity" | "force";
+type RenderMode = "points" | "glow" | "vectors";
+type EmitterKind = "attractor" | "repulsor" | "speaker" | "directionalSpeaker";
+type GlobalFieldMode = "attractor" | "repulsor" | "spinner" | "galaxy";
+type FieldEmitter = {
+  id: number;
+  kind: EmitterKind;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  strength: number;
+  frequency: number;
+  directionX: number;
+  directionY: number;
+  directionZ: number;
+};
 type Particle = {
   x: number; y: number; z: number;
+  previousX: number; previousY: number; previousZ: number;
   vx: number; vy: number; vz: number;
   hue: number; heat: number; frozen: number; seed: number; size: number; life: number;
+  forceHue: number; forceMix: number;
+  soundHue: number; soundMix: number;
+  resonance: number;
 };
 type Stroke = {
   id: number; tool: Tool; x: number; y: number; radius: number;
@@ -21,6 +43,54 @@ type Camera = { yaw: number; pitch: number; zoom: number; panX: number; panY: nu
 const MIN_PARTICLES = 800;
 const MAX_PARTICLES = 10000;
 const DEFAULT_MESH_RESOLUTION = 48;
+const FORCE_HUES: Record<Tool, number> = {
+  magnet: 158,
+  push: 28,
+  pinch: 316,
+  vortex: 188,
+  turbulence: 276,
+  wind: 202,
+  hose: 194,
+  gravity: 224,
+  heat: 32,
+  freeze: 198,
+  paint: 302,
+  grow: 102,
+  erase: 352,
+};
+const FLOW_MODES: { id: FlowMode; label: string }[] = [
+  { id: "constant", label: "Steady" },
+  { id: "pulse", label: "Pulse" },
+  { id: "turbulent", label: "Turb" },
+];
+const COLOR_MODES: { id: ColorMode; label: string }[] = [
+  { id: "material", label: "Base" },
+  { id: "velocity", label: "Speed" },
+  { id: "force", label: "Force" },
+];
+const RENDER_MODES: { id: RenderMode; label: string }[] = [
+  { id: "points", label: "Points" },
+  { id: "glow", label: "Glow" },
+  { id: "vectors", label: "Vector" },
+];
+const EMITTER_OPTIONS: { id: EmitterKind; label: string; glyph: string }[] = [
+  { id: "attractor", label: "Gravity", glyph: "●" },
+  { id: "repulsor", label: "Repel", glyph: "⊕" },
+  { id: "speaker", label: "Speaker", glyph: "◖" },
+  { id: "directionalSpeaker", label: "Cannon", glyph: ">>" },
+];
+const EMITTER_HUES: Record<EmitterKind, number> = {
+  attractor: 158,
+  repulsor: 28,
+  speaker: 276,
+  directionalSpeaker: 202,
+};
+const GLOBAL_FIELD_OPTIONS: { id: GlobalFieldMode; label: string }[] = [
+  { id: "attractor", label: "Attract" },
+  { id: "repulsor", label: "Repel" },
+  { id: "spinner", label: "Spin" },
+  { id: "galaxy", label: "Galaxy" },
+];
 
 const TOOLS: { id: Tool; glyph: string; label: string; key: string; tone: string }[] = [
   { id: "magnet", glyph: "⌁", label: "Magnet", key: "M", tone: "mint" },
@@ -29,6 +99,7 @@ const TOOLS: { id: Tool; glyph: string; label: string; key: string; tone: string
   { id: "vortex", glyph: "◉", label: "Vortex", key: "V", tone: "cyan" },
   { id: "turbulence", glyph: "≈", label: "Noise", key: "T", tone: "cyan" },
   { id: "wind", glyph: "≋", label: "Wind", key: "W", tone: "cyan" },
+  { id: "hose", glyph: ">>", label: "Air hose", key: "B", tone: "cyan" },
   { id: "gravity", glyph: "↓", label: "Gravity", key: "G", tone: "blue" },
   { id: "heat", glyph: "♨", label: "Heat", key: "H", tone: "amber" },
   { id: "freeze", glyph: "✣", label: "Freeze", key: "F", tone: "blue" },
@@ -50,10 +121,12 @@ function makeParticle(origin?: { x: number; y: number; z: number }, spread = 1):
   const phi = Math.acos(2 * v - 1);
   const shell = Math.random() ** .42 * spread;
   const warp = 1 + Math.sin(theta * 3 + phi * 2) * .15;
+  const x = (origin?.x ?? 0) + Math.sin(phi) * Math.cos(theta) * shell * warp;
+  const y = (origin?.y ?? 0) + Math.cos(phi) * shell * (1.02 + Math.sin(theta * 2) * .13);
+  const z = (origin?.z ?? 0) + Math.sin(phi) * Math.sin(theta) * shell * warp;
   return {
-    x: (origin?.x ?? 0) + Math.sin(phi) * Math.cos(theta) * shell * warp,
-    y: (origin?.y ?? 0) + Math.cos(phi) * shell * (1.02 + Math.sin(theta * 2) * .13),
-    z: (origin?.z ?? 0) + Math.sin(phi) * Math.sin(theta) * shell * warp,
+    x, y, z,
+    previousX: x, previousY: y, previousZ: z,
     vx: (Math.random() - .5) * .0018,
     vy: (Math.random() - .5) * .0018,
     vz: (Math.random() - .5) * .0018,
@@ -63,6 +136,11 @@ function makeParticle(origin?: { x: number; y: number; z: number }, spread = 1):
     seed: Math.random() * 1000,
     size: .45 + Math.random() * 1.25,
     life: .75 + Math.random() * .25,
+    forceHue: FORCE_HUES.wind,
+    forceMix: 0,
+    soundHue: 220,
+    soundMix: 0,
+    resonance: Math.random(),
   };
 }
 
@@ -80,6 +158,65 @@ function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
 
+function flowMultiplier(mode: FlowMode, now: number, seed = 0) {
+  if (mode === "pulse") return .28 + (.5 + Math.sin(now * .012) * .5) * .72;
+  if (mode === "turbulent") {
+    return .62 + Math.sin(now * .018 + seed * .11) * .22 + Math.sin(now * .007 + seed) * .16;
+  }
+  return 1;
+}
+
+function projectPoint(
+  point: { x: number; y: number; z: number },
+  camera: Camera,
+  width: number,
+  height: number,
+) {
+  const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
+  const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+  const x1 = point.x * cy - point.z * sy;
+  const z1 = point.x * sy + point.z * cy;
+  const y2 = point.y * cp - z1 * sp;
+  const z2 = point.y * sp + z1 * cp;
+  const scale = Math.min(width, height) * .36 * camera.zoom;
+  const depth = 3.05 + z2;
+  return {
+    x: width * .5 + camera.panX + (x1 / depth) * scale * 2.55,
+    y: height * .47 + camera.panY + (y2 / depth) * scale * 2.55,
+    z: z2,
+    depth,
+    scale,
+  };
+}
+
+function screenPointToWorld(
+  screenX: number,
+  screenY: number,
+  viewZ: number,
+  camera: Camera,
+  width: number,
+  height: number,
+) {
+  const scale = Math.min(width, height) * .36 * camera.zoom;
+  const depth = 3.05 + viewZ;
+  const x1 = (screenX - width * .5 - camera.panX) / (scale * 2.55) * depth;
+  const y2 = (screenY - height * .47 - camera.panY) / (scale * 2.55) * depth;
+  const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
+  const y = y2 * cp + viewZ * sp;
+  const z1 = -y2 * sp + viewZ * cp;
+  const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
+  return {
+    x: x1 * cy + z1 * sy,
+    y,
+    z: -x1 * sy + z1 * cy,
+  };
+}
+
+function speakerFrequencyLabel(value: number) {
+  const hertz = Math.round(20 * 1000 ** value);
+  return hertz >= 1000 ? `${(hertz / 1000).toFixed(hertz >= 10000 ? 0 : 1)}kHz` : `${hertz}Hz`;
+}
+
 export default function DustForge() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -94,6 +231,46 @@ export default function DustForge() {
   const radiusRef = useRef(112);
   const strengthRef = useRef(.34);
   const hazeRef = useRef(.56);
+  const flowModeRef = useRef<FlowMode>("constant");
+  const colorModeRef = useRef<ColorMode>("velocity");
+  const renderModeRef = useRef<RenderMode>("points");
+  const trailsEnabledRef = useRef(true);
+  const trailIntensityRef = useRef(.55);
+  const trailLengthRef = useRef(.6);
+  const audioReactiveRef = useRef(true);
+  const audioSensitivityRef = useRef(.75);
+  const audioElementRef = useRef<HTMLAudioElement | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioAnalyserRef = useRef<AnalyserNode | null>(null);
+  const audioDestinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const audioSpectrumRef = useRef(new Uint8Array(128));
+  const audioUrlRef = useRef<string | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const emitterToolRef = useRef<EmitterKind | null>(null);
+  const fieldEmittersRef = useRef<FieldEmitter[]>([]);
+  const selectedEmitterIdRef = useRef<number | null>(null);
+  const moveEmitterViewZRef = useRef(0);
+  const moveEmitterOffsetRef = useRef({ x: 0, y: 0, z: 0 });
+  const nextEmitterIdRef = useRef(1);
+  const placementDepthRef = useRef(0);
+  const speakerBandRef = useRef(.38);
+  const fieldMarkersVisibleRef = useRef(true);
+  const gravityGainRef = useRef(.7);
+  const repulsionGainRef = useRef(.7);
+  const speakerGainRef = useRef(.8);
+  const fieldSofteningRef = useRef(.45);
+  const globalFieldModesRef = useRef<GlobalFieldMode[]>([]);
+  const globalFieldStrengthRef = useRef(.65);
+  const clusterRadiusRef = useRef(.6);
+  const criticalMassRef = useRef(.7);
+  const criticalMassEnabledRef = useRef(true);
+  const explosionStrengthRef = useRef(.8);
+  const lastExplosionRef = useRef(-10000);
+  const explosionVisualRef = useRef(0);
+  const lastClusterReadoutRef = useRef(0);
+  const hoseDirectionRef = useRef({ x: 1, y: 0 });
   const gridVisibleRef = useRef(true);
   const solidifyRef = useRef(false);
   const meshRef = useRef<SolidMesh | null>(null);
@@ -108,6 +285,37 @@ export default function DustForge() {
   const [radius, setRadius] = useState(112);
   const [strength, setStrength] = useState(34);
   const [haze, setHaze] = useState(56);
+  const [flowMode, setFlowMode] = useState<FlowMode>("constant");
+  const [colorMode, setColorMode] = useState<ColorMode>("velocity");
+  const [renderMode, setRenderMode] = useState<RenderMode>("points");
+  const [trailsEnabled, setTrailsEnabled] = useState(true);
+  const [trailIntensity, setTrailIntensity] = useState(55);
+  const [trailLength, setTrailLength] = useState(60);
+  const [musicName, setMusicName] = useState("");
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioReactive, setAudioReactive] = useState(true);
+  const [audioSensitivity, setAudioSensitivity] = useState(75);
+  const [soundLevel, setSoundLevel] = useState(0);
+  const [recording, setRecording] = useState(false);
+  const [mediaMessage, setMediaMessage] = useState("Load music to activate sound forces");
+  const [emitterTool, setEmitterTool] = useState<EmitterKind | null>(null);
+  const [fieldEmitters, setFieldEmitters] = useState<FieldEmitter[]>([]);
+  const [selectedEmitterId, setSelectedEmitterId] = useState<number | null>(null);
+  const [placementDepth, setPlacementDepth] = useState(0);
+  const [speakerBand, setSpeakerBand] = useState(38);
+  const [fieldMarkersVisible, setFieldMarkersVisible] = useState(true);
+  const [gravityGain, setGravityGain] = useState(70);
+  const [repulsionGain, setRepulsionGain] = useState(70);
+  const [speakerGain, setSpeakerGain] = useState(80);
+  const [fieldSoftening, setFieldSoftening] = useState(45);
+  const [globalFieldModes, setGlobalFieldModes] = useState<GlobalFieldMode[]>([]);
+  const [globalFieldStrength, setGlobalFieldStrength] = useState(65);
+  const [clusterRadius, setClusterRadius] = useState(60);
+  const [criticalMass, setCriticalMass] = useState(70);
+  const [criticalMassEnabled, setCriticalMassEnabled] = useState(true);
+  const [explosionStrength, setExplosionStrength] = useState(80);
+  const [clusterLoad, setClusterLoad] = useState(0);
+  const [explosionCount, setExplosionCount] = useState(0);
   const [particleTarget, setParticleTarget] = useState(4600);
   const [displayedCount, setDisplayedCount] = useState(4600);
   const [events, setEvents] = useState<Stroke[]>(INITIAL_EVENTS);
@@ -130,15 +338,73 @@ export default function DustForge() {
   useEffect(() => { radiusRef.current = radius; }, [radius]);
   useEffect(() => { strengthRef.current = strength / 100; }, [strength]);
   useEffect(() => { hazeRef.current = haze / 100; }, [haze]);
+  useEffect(() => { flowModeRef.current = flowMode; }, [flowMode]);
+  useEffect(() => { colorModeRef.current = colorMode; }, [colorMode]);
+  useEffect(() => { renderModeRef.current = renderMode; }, [renderMode]);
+  useEffect(() => { trailsEnabledRef.current = trailsEnabled; }, [trailsEnabled]);
+  useEffect(() => { trailIntensityRef.current = trailIntensity / 100; }, [trailIntensity]);
+  useEffect(() => { trailLengthRef.current = trailLength / 100; }, [trailLength]);
+  useEffect(() => { audioReactiveRef.current = audioReactive; }, [audioReactive]);
+  useEffect(() => { audioSensitivityRef.current = audioSensitivity / 100; }, [audioSensitivity]);
+  useEffect(() => { placementDepthRef.current = placementDepth / 100; }, [placementDepth]);
+  useEffect(() => { speakerBandRef.current = speakerBand / 100; }, [speakerBand]);
+  useEffect(() => { selectedEmitterIdRef.current = selectedEmitterId; }, [selectedEmitterId]);
+  useEffect(() => { fieldMarkersVisibleRef.current = fieldMarkersVisible; }, [fieldMarkersVisible]);
+  useEffect(() => { gravityGainRef.current = gravityGain / 100; }, [gravityGain]);
+  useEffect(() => { repulsionGainRef.current = repulsionGain / 100; }, [repulsionGain]);
+  useEffect(() => { speakerGainRef.current = speakerGain / 100; }, [speakerGain]);
+  useEffect(() => { fieldSofteningRef.current = fieldSoftening / 100; }, [fieldSoftening]);
+  useEffect(() => { globalFieldModesRef.current = globalFieldModes; }, [globalFieldModes]);
+  useEffect(() => { globalFieldStrengthRef.current = globalFieldStrength / 100; }, [globalFieldStrength]);
+  useEffect(() => { clusterRadiusRef.current = clusterRadius / 100; }, [clusterRadius]);
+  useEffect(() => { criticalMassRef.current = criticalMass / 100; }, [criticalMass]);
+  useEffect(() => { criticalMassEnabledRef.current = criticalMassEnabled; }, [criticalMassEnabled]);
+  useEffect(() => { explosionStrengthRef.current = explosionStrength / 100; }, [explosionStrength]);
   useEffect(() => { gridVisibleRef.current = gridVisible; }, [gridVisible]);
   useEffect(() => { solidifyRef.current = solidify; }, [solidify]);
   useEffect(() => { eventsRef.current = events; }, [events]);
   useEffect(() => { eventIndexRef.current = eventIndex; }, [eventIndex]);
   useEffect(() => { startedAtRef.current = Date.now(); }, []);
+  useEffect(() => () => {
+    audioElementRef.current?.pause();
+    if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    recordingStreamRef.current?.getTracks().forEach((track) => {
+      track.stop();
+    });
+    if (audioContextRef.current?.state !== "closed") {
+      void audioContextRef.current?.close();
+    }
+  }, []);
 
   const chooseTool = useCallback((next: Tool) => {
     setTool(next);
     toolRef.current = next;
+    setEmitterTool(null);
+    emitterToolRef.current = null;
+  }, []);
+
+  const chooseEmitterTool = useCallback((next: EmitterKind) => {
+    const selected = emitterToolRef.current === next ? null : next;
+    emitterToolRef.current = selected;
+    setEmitterTool(selected);
+  }, []);
+
+  const chooseGlobalField = useCallback((next: GlobalFieldMode) => {
+    const modes = globalFieldModesRef.current.includes(next)
+      ? globalFieldModesRef.current.filter((mode) => mode !== next)
+      : [...globalFieldModesRef.current, next];
+    globalFieldModesRef.current = modes;
+    setGlobalFieldModes(modes);
+    setClusterLoad(0);
+    lastExplosionRef.current = performance.now();
+    explosionVisualRef.current = 0;
+  }, []);
+
+  const clearGlobalFields = useCallback(() => {
+    globalFieldModesRef.current = [];
+    setGlobalFieldModes([]);
+    setClusterLoad(0);
+    explosionVisualRef.current = 0;
   }, []);
 
   const setPointTarget = useCallback((value: number) => {
@@ -146,6 +412,276 @@ export default function DustForge() {
     particleTargetRef.current = next;
     setParticleTarget(next);
   }, []);
+
+  const replaceFieldEmitters = useCallback((next: FieldEmitter[]) => {
+    fieldEmittersRef.current = next;
+    setFieldEmitters(next);
+    const selectedId = selectedEmitterIdRef.current;
+    if (selectedId !== null && !next.some((emitter) => emitter.id === selectedId)) {
+      selectedEmitterIdRef.current = null;
+      setSelectedEmitterId(null);
+    }
+  }, []);
+
+  const selectFieldEmitter = useCallback((id: number | null) => {
+    selectedEmitterIdRef.current = id;
+    setSelectedEmitterId(id);
+  }, []);
+
+  const findFieldEmitterAt = useCallback((
+    screenX: number,
+    screenY: number,
+    width: number,
+    height: number,
+  ) => {
+    let nearest: { emitter: FieldEmitter; distance: number } | null = null;
+    for (const emitter of fieldEmittersRef.current) {
+      const projected = projectPoint(emitter, cameraRef.current, width, height);
+      const distance = Math.hypot(projected.x - screenX, projected.y - screenY);
+      if (distance <= 24 && (!nearest || distance < nearest.distance)) {
+        nearest = { emitter, distance };
+      }
+    }
+    return nearest?.emitter ?? null;
+  }, []);
+
+  const updateFieldEmitterPosition = useCallback((
+    id: number,
+    position: { x: number; y: number; z: number },
+  ) => {
+    const next = fieldEmittersRef.current.map((emitter) => {
+      if (emitter.id !== id) return emitter;
+      if (emitter.kind !== "directionalSpeaker") return { ...emitter, ...position };
+      const distanceToCenter = Math.hypot(position.x, position.y, position.z);
+      const direction = distanceToCenter > .08
+        ? {
+            x: -position.x / distanceToCenter,
+            y: -position.y / distanceToCenter,
+            z: -position.z / distanceToCenter,
+          }
+        : {
+            x: emitter.directionX,
+            y: emitter.directionY,
+            z: emitter.directionZ,
+          };
+      return {
+        ...emitter,
+        ...position,
+        directionX: direction.x,
+        directionY: direction.y,
+        directionZ: direction.z,
+      };
+    });
+    replaceFieldEmitters(next);
+  }, [replaceFieldEmitters]);
+
+  const updateSelectedEmitterAxis = useCallback((
+    axis: "x" | "y" | "z",
+    value: number,
+  ) => {
+    const selectedId = selectedEmitterIdRef.current;
+    if (selectedId === null) return;
+    const emitter = fieldEmittersRef.current.find((item) => item.id === selectedId);
+    if (!emitter) return;
+    const position = { x: emitter.x, y: emitter.y, z: emitter.z };
+    position[axis] = clamp(value, -5, 5);
+    updateFieldEmitterPosition(selectedId, position);
+  }, [updateFieldEmitterPosition]);
+
+  const placeFieldEmitter = useCallback((
+    kind: EmitterKind,
+    screenX: number,
+    screenY: number,
+    width: number,
+    height: number,
+  ) => {
+    const position = screenPointToWorld(
+      screenX,
+      screenY,
+      placementDepthRef.current * 1.35,
+      cameraRef.current,
+      width,
+      height,
+    );
+    const towardCenterLength = Math.hypot(position.x, position.y, position.z);
+    const direction = towardCenterLength > .08
+      ? {
+          x: -position.x / towardCenterLength,
+          y: -position.y / towardCenterLength,
+          z: -position.z / towardCenterLength,
+        }
+      : { x: 0, y: 0, z: 1 };
+    const emitter: FieldEmitter = {
+      id: nextEmitterIdRef.current++,
+      kind,
+      ...position,
+      radius: .65 + radiusRef.current / 260 * .8,
+      strength: strengthRef.current,
+      frequency: speakerBandRef.current,
+      directionX: direction.x,
+      directionY: direction.y,
+      directionZ: direction.z,
+    };
+    replaceFieldEmitters([...fieldEmittersRef.current, emitter]);
+    selectFieldEmitter(emitter.id);
+  }, [replaceFieldEmitters, selectFieldEmitter]);
+
+  const removeFieldEmitter = useCallback((
+    screenX: number,
+    screenY: number,
+    width: number,
+    height: number,
+  ) => {
+    const emitter = findFieldEmitterAt(screenX, screenY, width, height);
+    if (!emitter) return false;
+    replaceFieldEmitters(fieldEmittersRef.current.filter((item) => item.id !== emitter.id));
+    return true;
+  }, [findFieldEmitterAt, replaceFieldEmitters]);
+
+  const loadMusic = useCallback(async (file: File) => {
+    try {
+      audioElementRef.current?.pause();
+      if (audioContextRef.current?.state !== "closed") {
+        await audioContextRef.current?.close();
+      }
+      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+
+      const url = URL.createObjectURL(file);
+      const audio = new Audio(url);
+      audio.loop = true;
+      audio.preload = "auto";
+      const context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = .78;
+      const destination = context.createMediaStreamDestination();
+      const source = context.createMediaElementSource(audio);
+      source.connect(analyser);
+      analyser.connect(context.destination);
+      analyser.connect(destination);
+
+      audio.onplay = () => setAudioPlaying(true);
+      audio.onpause = () => setAudioPlaying(false);
+      audio.onerror = () => {
+        setAudioPlaying(false);
+        setMediaMessage("This audio file could not be played");
+      };
+      audioUrlRef.current = url;
+      audioElementRef.current = audio;
+      audioContextRef.current = context;
+      audioAnalyserRef.current = analyser;
+      audioDestinationRef.current = destination;
+      audioSpectrumRef.current = new Uint8Array(analyser.frequencyBinCount);
+      setMusicName(file.name);
+      setAudioPlaying(false);
+      setSoundLevel(0);
+      setMediaMessage("Music ready · press play");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown audio error";
+      setMediaMessage(`Audio unavailable: ${message}`);
+    }
+  }, []);
+
+  const toggleMusic = useCallback(async () => {
+    const audio = audioElementRef.current;
+    const context = audioContextRef.current;
+    if (!audio || !context) return;
+    try {
+      if (audio.paused) {
+        await context.resume();
+        await audio.play();
+        setMediaMessage("Sound field active");
+      } else {
+        audio.pause();
+        setMediaMessage("Music paused");
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Playback was blocked";
+      setMediaMessage(`Could not play music: ${message}`);
+    }
+  }, []);
+
+  const stopRecording = useCallback(() => {
+    const recorder = recorderRef.current;
+    if (recorder?.state === "recording") {
+      recorder.stop();
+      setMediaMessage("Finishing video…");
+    }
+  }, []);
+
+  const startRecording = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof MediaRecorder === "undefined" || typeof canvas.captureStream !== "function") {
+      setMediaMessage("Video recording is not supported in this browser");
+      return;
+    }
+
+    const videoStream = canvas.captureStream(60);
+    const combinedStream = new MediaStream(videoStream.getVideoTracks());
+    for (const track of audioDestinationRef.current?.stream.getAudioTracks() ?? []) {
+      combinedStream.addTrack(track.clone());
+    }
+    const mimeType = [
+      "video/webm;codecs=vp9,opus",
+      "video/webm;codecs=vp8,opus",
+      "video/webm",
+      "video/mp4;codecs=h264,aac",
+      "video/mp4",
+    ].find((type) => MediaRecorder.isTypeSupported(type));
+
+    try {
+      const recorder = new MediaRecorder(combinedStream, mimeType ? { mimeType } : undefined);
+      recordingChunksRef.current = [];
+      recordingStreamRef.current = combinedStream;
+      recorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordingChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        combinedStream.getTracks().forEach((track) => {
+          track.stop();
+        });
+        recordingStreamRef.current = null;
+        recorderRef.current = null;
+        setRecording(false);
+        const blob = new Blob(recordingChunksRef.current, {
+          type: recorder.mimeType || mimeType || "video/webm",
+        });
+        if (blob.size === 0) {
+          setMediaMessage("No video frames were captured");
+          return;
+        }
+        const extension = blob.type.includes("mp4") ? "mp4" : "webm";
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `dustforge-sound-sculpt-${Date.now()}.${extension}`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setMediaMessage(musicName ? "Video saved with music" : "Video saved");
+      };
+      recorder.onerror = () => {
+        combinedStream.getTracks().forEach((track) => {
+          track.stop();
+        });
+        recordingStreamRef.current = null;
+        recorderRef.current = null;
+        setRecording(false);
+        setMediaMessage("Video recording stopped because of an error");
+      };
+      recorder.start(250);
+      setRecording(true);
+      setMediaMessage("Recording video and sound…");
+    } catch (error) {
+      combinedStream.getTracks().forEach((track) => {
+        track.stop();
+      });
+      const message = error instanceof Error ? error.message : "Unknown recording error";
+      setMediaMessage(`Recording unavailable: ${message}`);
+    }
+  }, [musicName]);
 
   const rebuildSolid = useCallback(() => {
     const request = ++meshRequestRef.current;
@@ -214,6 +750,10 @@ export default function DustForge() {
         setIsPlaying((value) => !value);
       }
       if (event.key === "0") resetCamera();
+      if (event.key === "Escape") {
+        emitterToolRef.current = null;
+        setEmitterTool(null);
+      }
       if (event.key === "[" || event.key === "]") {
         setRadius((value) => clamp(value + (event.key === "]" ? 12 : -12), 36, 260));
       }
@@ -228,6 +768,8 @@ export default function DustForge() {
     if (!canvas || !wrap) return;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
+    const trailCanvas = document.createElement("canvas");
+    const trailCtx = trailCanvas.getContext("2d");
     particlesRef.current = makeParticles(particleTargetRef.current);
 
     let animation = 0;
@@ -235,6 +777,7 @@ export default function DustForge() {
     let frames = 0;
     let fpsStarted = last;
     let countReportedAt = last;
+    let latestSoundLevel = 0;
 
     const resize = () => {
       const box = wrap.getBoundingClientRect();
@@ -244,29 +787,16 @@ export default function DustForge() {
       canvas.style.width = `${box.width}px`;
       canvas.style.height = `${box.height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      trailCanvas.width = canvas.width;
+      trailCanvas.height = canvas.height;
+      trailCtx?.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(wrap);
 
-    const transform = (particle: Pick<Particle, "x" | "y" | "z">, w: number, h: number) => {
-      const camera = cameraRef.current;
-      const cy = Math.cos(camera.yaw), sy = Math.sin(camera.yaw);
-      const cp = Math.cos(camera.pitch), sp = Math.sin(camera.pitch);
-      const x1 = particle.x * cy - particle.z * sy;
-      const z1 = particle.x * sy + particle.z * cy;
-      const y2 = particle.y * cp - z1 * sp;
-      const z2 = particle.y * sp + z1 * cp;
-      const scale = Math.min(w, h) * .36 * camera.zoom;
-      const depth = 3.05 + z2;
-      return {
-        x: w * .5 + camera.panX + (x1 / depth) * scale * 2.55,
-        y: h * .47 + camera.panY + (y2 / depth) * scale * 2.55,
-        z: z2,
-        depth,
-        scale,
-      };
-    };
+    const transform = (particle: Pick<Particle, "x" | "y" | "z">, w: number, h: number) =>
+      projectPoint(particle, cameraRef.current, w, h);
 
     const screenToWorld = (px: number, py: number, w: number, h: number) => {
       const camera = cameraRef.current;
@@ -281,6 +811,18 @@ export default function DustForge() {
       const x2 = x * cy - z1 * sy;
       const z2 = x * sy + z1 * cy;
       return { x: x2, y: y1, z: z2 };
+    };
+
+    const screenDirectionToWorld = (screenX: number, screenY: number) => {
+      const camera = cameraRef.current;
+      const cp = Math.cos(-camera.pitch), sp = Math.sin(-camera.pitch);
+      const y1 = screenY * cp;
+      const z1 = screenY * sp;
+      const cy = Math.cos(-camera.yaw), sy = Math.sin(-camera.yaw);
+      const x2 = screenX * cy - z1 * sy;
+      const z2 = screenX * sy + z1 * cy;
+      const magnitude = Math.sqrt(x2 ** 2 + y1 ** 2 + z2 ** 2) || 1;
+      return { x: x2 / magnitude, y: y1 / magnitude, z: z2 / magnitude };
     };
 
     const applyBrush = (px: number, py: number) => {
@@ -300,6 +842,8 @@ export default function DustForge() {
           particle.vx += pointer.dx * .00015;
           particle.vy += pointer.dy * .00015;
           particle.hue = 145 + Math.random() * 48;
+          particle.forceHue = FORCE_HUES.grow;
+          particle.forceMix = 1;
           particlesRef.current.push(particle);
         }
         particleTargetRef.current = particlesRef.current.length;
@@ -330,6 +874,11 @@ export default function DustForge() {
         return removed;
       }
 
+      const airDirection = screenDirectionToWorld(
+        hoseDirectionRef.current.x,
+        hoseDirectionRef.current.y,
+      );
+      const now = performance.now();
       for (const particle of particlesRef.current) {
         const screen = transform(particle, w, h);
         const dx = screen.x - px, dy = screen.y - py;
@@ -338,6 +887,8 @@ export default function DustForge() {
         affected++;
         const falloff = (1 - dist / radiusNow) ** 2.45 * strengthNow;
         const nx = dx / (dist || 1), ny = dy / (dist || 1);
+        particle.forceHue = FORCE_HUES[toolNow];
+        particle.forceMix = 1;
 
         if (toolNow === "magnet" || toolNow === "pinch") {
           const amount = toolNow === "pinch" ? .0065 : .0042;
@@ -356,10 +907,21 @@ export default function DustForge() {
           particle.vx += Math.sin(particle.seed + particle.y * 9) * falloff * .0058;
           particle.vy += Math.cos(particle.seed * .7 + particle.x * 8) * falloff * .0058;
           particle.vz += Math.sin(particle.seed * 1.3 + particle.z * 7) * falloff * .0045;
-        } else if (toolNow === "wind") {
-          const windX = Math.abs(pointer.dx) > .2 ? pointer.dx : 2.5;
-          particle.vx += windX * falloff * .00085;
-          particle.vy += pointer.dy * falloff * .00085;
+        } else if (toolNow === "wind" || toolNow === "hose") {
+          const flow = flowMultiplier(flowModeRef.current, now, particle.seed);
+          const power = toolNow === "hose" ? .011 : .0062;
+          const turbulence = flowModeRef.current === "turbulent"
+            ? Math.sin(particle.seed + now * .016) * .38
+            : 0;
+          particle.vx += (airDirection.x * flow + turbulence) * falloff * power;
+          particle.vy += (
+            airDirection.y * flow
+            + Math.cos(particle.seed * .73 + now * .013) * turbulence * .7
+          ) * falloff * power;
+          particle.vz += (
+            airDirection.z * flow
+            + Math.sin(particle.seed * 1.31 - now * .01) * turbulence * .8
+          ) * falloff * power;
         } else if (toolNow === "gravity") {
           particle.vy += falloff * .006;
         } else if (toolNow === "heat") {
@@ -416,6 +978,25 @@ export default function DustForge() {
       } else if (particlesRef.current.length > target) {
         particlesRef.current.length = Math.max(target, particlesRef.current.length - 90);
       }
+      let activeSpectrum: Uint8Array | null = null;
+      const analyser = audioAnalyserRef.current;
+      const audio = audioElementRef.current;
+      if (audioReactiveRef.current && analyser && audio && !audio.paused) {
+        analyser.getByteFrequencyData(audioSpectrumRef.current);
+        activeSpectrum = audioSpectrumRef.current;
+        let spectrumTotal = 0;
+        for (const amplitude of activeSpectrum) spectrumTotal += amplitude;
+        latestSoundLevel = Math.round(spectrumTotal / activeSpectrum.length / 2.55);
+      } else {
+        latestSoundLevel = 0;
+      }
+      if (
+        pointerRef.current.down
+        && pointerRef.current.mode === "sculpt"
+        && (toolRef.current === "hose" || toolRef.current === "wind")
+      ) {
+        applyBrush(pointerRef.current.x, pointerRef.current.y);
+      }
 
       ctx.fillStyle = "#040709";
       ctx.fillRect(0, 0, w, h);
@@ -428,10 +1009,280 @@ export default function DustForge() {
       drawGrid(w, h);
 
       const pointer = pointerRef.current;
-      const projected: { particle: Particle; sx: number; sy: number; z: number; size: number; alpha: number }[] = [];
-      for (const particle of particlesRef.current) {
+      const sceneEmitters = fieldEmittersRef.current;
+      const hasSpeakerEmitter = sceneEmitters.some(
+        (emitter) => emitter.kind === "speaker" || emitter.kind === "directionalSpeaker",
+      );
+      const projected: {
+        particle: Particle;
+        sx: number;
+        sy: number;
+        previousSx: number;
+        previousSy: number;
+        z: number;
+        size: number;
+        alpha: number;
+        speed: number;
+        speedAmount: number;
+        hue: number;
+      }[] = [];
+      const particles = particlesRef.current;
+      const globalModes = globalFieldModesRef.current;
+      const globalFieldActive = globalModes.length > 0;
+      const globalAttractorActive = globalModes.includes("attractor");
+      const globalRepulsorActive = globalModes.includes("repulsor");
+      const globalSpinnerActive = globalModes.includes("spinner");
+      const globalGalaxyActive = globalModes.includes("galaxy");
+      const clusterWorldRadius = .3 + clusterRadiusRef.current * 1.35;
+      const clusterCount = globalFieldActive
+        ? particles.reduce((count, particle) => (
+            Math.hypot(particle.x, particle.y, particle.z) <= clusterWorldRadius ? count + 1 : count
+          ), 0)
+        : 0;
+      const criticalCount = Math.max(48, Math.round(particles.length * criticalMassRef.current));
+      const canReachCriticalMass = globalAttractorActive || globalSpinnerActive || globalGalaxyActive;
+      if (
+        criticalMassEnabledRef.current
+        && canReachCriticalMass
+        && clusterCount >= criticalCount
+        && now - lastExplosionRef.current > 3600
+      ) {
+        const impulseBase = .012 + explosionStrengthRef.current * .034;
+        for (const particle of particles) {
+          const distance = Math.hypot(particle.x, particle.y, particle.z);
+          if (distance > clusterWorldRadius) continue;
+          const safeDistance = Math.max(distance, .025);
+          const randomX = Math.sin(particle.seed * 12.7);
+          const randomY = Math.cos(particle.seed * 8.3);
+          const randomZ = Math.sin(particle.seed * 5.9 + 1.2);
+          const directionX = distance > .025 ? particle.x / safeDistance : randomX;
+          const directionY = distance > .025 ? particle.y / safeDistance : randomY;
+          const directionZ = distance > .025 ? particle.z / safeDistance : randomZ;
+          const edgeFalloff = .55 + (1 - distance / clusterWorldRadius) * .45;
+          particle.vx += directionX * impulseBase * edgeFalloff;
+          particle.vy += directionY * impulseBase * edgeFalloff;
+          particle.vz += directionZ * impulseBase * edgeFalloff;
+          particle.forceHue = 18;
+          particle.forceMix = 1;
+        }
+        lastExplosionRef.current = now;
+        explosionVisualRef.current = 1;
+        setExplosionCount((count) => count + 1);
+      }
+      if (now - lastClusterReadoutRef.current > 250) {
+        setClusterLoad(globalFieldActive ? Math.round(clusterCount / criticalCount * 100) : 0);
+        lastClusterReadoutRef.current = now;
+      }
+      for (const particle of particles) {
+        particle.previousX = particle.x;
+        particle.previousY = particle.y;
+        particle.previousZ = particle.z;
+        if (activeSpectrum && !hasSpeakerEmitter) {
+          const frequencyIndex = Math.abs(Math.floor(particle.seed * 17)) % activeSpectrum.length;
+          const frequency = frequencyIndex / Math.max(1, activeSpectrum.length - 1);
+          const amplitude = activeSpectrum[frequencyIndex] / 255;
+          const pressure = amplitude * audioSensitivityRef.current;
+          if (pressure > .008) {
+            const phase = now * (.006 + frequency * .021) + particle.seed;
+            const axis = frequency < .34 ? 0 : frequency < .67 ? 1 : 2;
+            const coordinate = axis === 0 ? particle.x : axis === 1 ? particle.y : particle.z;
+            const opposingWave = (
+              Math.sin(phase - coordinate * (7 + frequency * 8))
+              + Math.sin(phase + coordinate * (7 + frequency * 8))
+            ) * .5;
+            const force = opposingWave * pressure * .0021;
+            if (axis === 0) particle.vx += force;
+            if (axis === 1) particle.vy += force;
+            if (axis === 2) particle.vz += force;
+
+            const vibration = pressure * (.00022 + frequency * .00036);
+            particle.vx += Math.sin(phase * 1.37) * vibration;
+            particle.vy += Math.cos(phase * 1.73) * vibration;
+            particle.vz += Math.sin(phase * 2.11 + 1.4) * vibration;
+            particle.soundHue = frequency * 220;
+            particle.soundMix = Math.max(particle.soundMix, clamp(pressure * 1.8, 0, 1));
+          }
+        }
+        if (globalFieldActive) {
+          const distance = Math.hypot(particle.x, particle.y, particle.z);
+          if (distance < clusterWorldRadius && distance > .012) {
+            const directionX = -particle.x / distance;
+            const directionY = -particle.y / distance;
+            const directionZ = -particle.z / distance;
+            const falloff = Math.max(0, 1 - distance / clusterWorldRadius);
+            const softening = .055 + fieldSofteningRef.current * .34;
+            const inverseSquare = 1 / (distance ** 2 + softening ** 2);
+            const globalStrengthNow = globalFieldStrengthRef.current;
+            const radialAcceleration = Math.min(
+              .0034,
+              globalStrengthNow * falloff * inverseSquare * .00062,
+            );
+            const radialScale = clamp(
+              (globalAttractorActive ? 1 : 0)
+              - (globalRepulsorActive ? 1 : 0)
+              + (globalGalaxyActive ? .88 : 0)
+              + (globalSpinnerActive ? .18 : 0),
+              -1.6,
+              1.6,
+            );
+            particle.vx += directionX * radialAcceleration * radialScale;
+            particle.vy += directionY * radialAcceleration * radialScale;
+            particle.vz += directionZ * radialAcceleration * radialScale;
+            if (globalSpinnerActive || globalGalaxyActive) {
+              const orbitRadius = Math.hypot(particle.x, particle.z);
+              if (orbitRadius > .012) {
+                const spinScale = (globalSpinnerActive ? 1 : 0) + (globalGalaxyActive ? .72 : 0);
+                const spinAcceleration = Math.min(
+                  .0032,
+                  globalStrengthNow * .00155 * spinScale * (.25 + falloff * .75),
+                );
+                particle.vx += -particle.z / orbitRadius * spinAcceleration;
+                particle.vz += particle.x / orbitRadius * spinAcceleration;
+              }
+              if (globalGalaxyActive) particle.vy -= particle.y * globalStrengthNow * .00062;
+            }
+            particle.forceHue = globalModes.length > 1
+              ? 196
+              : globalRepulsorActive
+                ? 28
+                : globalGalaxyActive
+                  ? 276
+                  : 172;
+            particle.forceMix = Math.max(particle.forceMix, falloff);
+          }
+        }
+        for (const emitter of sceneEmitters) {
+          const dx = emitter.x - particle.x;
+          const dy = emitter.y - particle.y;
+          const dz = emitter.z - particle.z;
+          const distance = Math.sqrt(dx ** 2 + dy ** 2 + dz ** 2);
+          if (emitter.kind === "directionalSpeaker") {
+            if (!activeSpectrum) continue;
+            const relativeX = particle.x - emitter.x;
+            const relativeY = particle.y - emitter.y;
+            const relativeZ = particle.z - emitter.z;
+            const along = relativeX * emitter.directionX
+              + relativeY * emitter.directionY
+              + relativeZ * emitter.directionZ;
+            const beamLength = emitter.radius * 2.65;
+            if (along <= 0 || along >= beamLength) continue;
+            const radialX = relativeX - emitter.directionX * along;
+            const radialY = relativeY - emitter.directionY * along;
+            const radialZ = relativeZ - emitter.directionZ * along;
+            const radialDistance = Math.hypot(radialX, radialY, radialZ);
+            const beamRadius = .12 + emitter.radius * .22 + along * .075;
+            if (radialDistance >= beamRadius) continue;
+            const axialFalloff = (1 - along / beamLength) ** .35;
+            const radialFalloff = (1 - radialDistance / beamRadius) ** 2;
+            const envelope = axialFalloff * radialFalloff;
+            const frequencyIndex = Math.min(
+              activeSpectrum.length - 1,
+              Math.max(0, Math.round(emitter.frequency * (activeSpectrum.length - 1))),
+            );
+            const amplitude = activeSpectrum[frequencyIndex] / 255;
+            const resonance = Math.exp(-Math.abs(particle.resonance - emitter.frequency) * 15);
+            const wavelength = .14 + (1 - emitter.frequency) * .9;
+            const wavePhase = along / wavelength * Math.PI * 2
+              - now * (.011 + emitter.frequency * .038);
+            const energy = amplitude
+              * audioSensitivityRef.current
+              * speakerGainRef.current
+              * emitter.strength
+              * envelope;
+            const pressure = (.32 + (.5 + Math.sin(wavePhase) * .5) * .68) * energy;
+            const forwardImpulse = pressure * (.0014 + resonance * .0024);
+            particle.vx += emitter.directionX * forwardImpulse;
+            particle.vy += emitter.directionY * forwardImpulse;
+            particle.vz += emitter.directionZ * forwardImpulse;
+
+            if (radialDistance > .008) {
+              const radialUnitX = radialX / radialDistance;
+              const radialUnitY = radialY / radialDistance;
+              const radialUnitZ = radialZ / radialDistance;
+              const vortexX = emitter.directionY * radialUnitZ - emitter.directionZ * radialUnitY;
+              const vortexY = emitter.directionZ * radialUnitX - emitter.directionX * radialUnitZ;
+              const vortexZ = emitter.directionX * radialUnitY - emitter.directionY * radialUnitX;
+              const vortexImpulse = Math.sin(wavePhase) * energy * (.0011 + resonance * .0018);
+              particle.vx += vortexX * vortexImpulse + radialUnitX * pressure * .00042;
+              particle.vy += vortexY * vortexImpulse + radialUnitY * pressure * .00042;
+              particle.vz += vortexZ * vortexImpulse + radialUnitZ * pressure * .00042;
+            }
+            const vibration = energy * resonance * .00068;
+            particle.vx += Math.sin(now * .047 + particle.seed) * vibration;
+            particle.vy += Math.cos(now * .053 + particle.seed * .7) * vibration;
+            particle.vz += Math.sin(now * .061 + particle.seed * 1.3) * vibration;
+            particle.soundHue = emitter.frequency * 220;
+            particle.soundMix = Math.max(
+              particle.soundMix,
+              clamp(amplitude * envelope * (.3 + resonance), 0, 1),
+            );
+            continue;
+          }
+          if (distance >= emitter.radius || distance < .015) continue;
+          const falloff = (1 - distance / emitter.radius) ** 2;
+          const directionX = dx / distance;
+          const directionY = dy / distance;
+          const directionZ = dz / distance;
+
+          if (emitter.kind === "attractor" || emitter.kind === "repulsor") {
+            const polarity = emitter.kind === "attractor" ? 1 : -1;
+            const gain = emitter.kind === "attractor"
+              ? gravityGainRef.current
+              : repulsionGainRef.current;
+            const softening = .055 + fieldSofteningRef.current * .34;
+            const inverseSquare = 1 / (distance ** 2 + softening ** 2);
+            const force = polarity * Math.min(
+              .0042,
+              emitter.strength * gain * falloff * inverseSquare * .0009,
+            );
+            particle.vx += directionX * force;
+            particle.vy += directionY * force;
+            particle.vz += directionZ * force;
+            particle.forceHue = EMITTER_HUES[emitter.kind];
+            particle.forceMix = Math.max(particle.forceMix, falloff);
+            continue;
+          }
+
+          if (!activeSpectrum) continue;
+          const frequencyIndex = Math.min(
+            activeSpectrum.length - 1,
+            Math.max(0, Math.round(emitter.frequency * (activeSpectrum.length - 1))),
+          );
+          const amplitude = activeSpectrum[frequencyIndex] / 255;
+          const resonance = Math.exp(-Math.abs(particle.resonance - emitter.frequency) * 18);
+          const wavelength = .16 + (1 - emitter.frequency) * .96;
+          const wavePhase = distance / wavelength * Math.PI * 2
+            - now * (.009 + emitter.frequency * .035);
+          const pressure = Math.sin(wavePhase)
+            * amplitude
+            * audioSensitivityRef.current
+            * speakerGainRef.current
+            * emitter.strength
+            * falloff;
+          const impulse = pressure * (.001 + resonance * .0028);
+          particle.vx -= directionX * impulse;
+          particle.vy -= directionY * impulse;
+          particle.vz -= directionZ * impulse;
+
+          const vibration = Math.abs(pressure) * resonance * .00075;
+          particle.vx += Math.sin(now * .041 + particle.seed) * vibration;
+          particle.vy += Math.cos(now * .047 + particle.seed * .73) * vibration;
+          particle.vz += Math.sin(now * .053 + particle.seed * 1.31) * vibration;
+          particle.soundHue = emitter.frequency * 220;
+          particle.soundMix = Math.max(
+            particle.soundMix,
+            clamp(amplitude * falloff * (.25 + resonance * .95), 0, 1),
+          );
+        }
         const damping = .983 - particle.frozen * .065;
         particle.vx *= damping; particle.vy *= damping; particle.vz *= damping;
+        const velocity = Math.sqrt(particle.vx ** 2 + particle.vy ** 2 + particle.vz ** 2);
+        if (velocity > .055) {
+          const velocityScale = .055 / velocity;
+          particle.vx *= velocityScale;
+          particle.vy *= velocityScale;
+          particle.vz *= velocityScale;
+        }
         particle.x += particle.vx * dt;
         particle.y += particle.vy * dt;
         particle.z += particle.vz * dt;
@@ -443,28 +1294,118 @@ export default function DustForge() {
         }
         particle.heat *= .9991;
         particle.frozen *= .99986;
+        particle.forceMix *= .986;
+        particle.soundMix *= .91;
         const screen = transform(particle, w, h);
+        const previousScreen = transform({
+          x: particle.previousX,
+          y: particle.previousY,
+          z: particle.previousZ,
+        }, w, h);
         const depthFade = clamp(1.05 - (screen.z + 1.2) * .18, .2, 1);
+        const speed = Math.sqrt(particle.vx ** 2 + particle.vy ** 2 + particle.vz ** 2);
+        const speedAmount = clamp(speed * 92, 0, 1);
+        let hue = particle.heat > .08 ? 27 + particle.heat * 34 : particle.hue;
+        if (activeSpectrum && particle.soundMix > .02) {
+          hue = particle.soundHue;
+        } else if (colorModeRef.current === "velocity") {
+          hue = 205 - speedAmount * 190;
+        } else if (colorModeRef.current === "force" && particle.forceMix > .025) {
+          hue = particle.forceHue;
+        }
         projected.push({
           particle,
           sx: screen.x,
           sy: screen.y,
+          previousSx: previousScreen.x,
+          previousSy: previousScreen.y,
           z: screen.z,
           size: clamp(particle.size * (1.34 - screen.z * .34) * cameraRef.current.zoom, .35, 4.4),
           alpha: depthFade * particle.life,
+          speed,
+          speedAmount,
+          hue,
         });
       }
       projected.sort((a, b) => b.z - a.z);
 
+      if (trailCtx) {
+        trailCtx.clearRect(0, 0, w, h);
+        if (!trailsEnabledRef.current || trailIntensityRef.current <= 0) {
+          // A fully cleared trail layer guarantees the original background
+          // returns immediately when trails are disabled.
+        } else {
+          const intensity = trailIntensityRef.current;
+          const trailLength = trailLengthRef.current;
+          trailCtx.save();
+          trailCtx.globalCompositeOperation = "source-over";
+          trailCtx.globalAlpha = intensity * (solidifyRef.current ? .22 : .58);
+          trailCtx.lineWidth = .45 + intensity * 1.35;
+          trailCtx.lineCap = "round";
+          const hueBands = Array.from({ length: 12 }, () => new Path2D());
+          const trailStride = Math.max(1, Math.ceil(projected.length / 6000));
+          const segmentScale = 1.2 + trailLength * 5.8;
+          for (let index = 0; index < projected.length; index += trailStride) {
+            const item = projected[index];
+            const dx = item.sx - item.previousSx;
+            const dy = item.sy - item.previousSy;
+            if (Math.abs(dx) + Math.abs(dy) < .025) continue;
+            const band = Math.min(11, Math.max(0, Math.floor(item.hue / 30)));
+            const startX = item.sx - dx * segmentScale;
+            const startY = item.sy - dy * segmentScale;
+            hueBands[band].moveTo(startX, startY);
+            if (item.particle.soundMix > .08) {
+              const lengthX = item.sx - startX;
+              const lengthY = item.sy - startY;
+              const screenLength = Math.hypot(lengthX, lengthY) || 1;
+              const normalX = -lengthY / screenLength;
+              const normalY = lengthX / screenLength;
+              const frequency = clamp(item.particle.soundHue / 220, 0, 1);
+              const cycles = .35 + frequency * 1.45;
+              const waveAmplitude = Math.min(
+                3.1,
+                (.35 + item.particle.soundMix * 2.1) * (.45 + intensity * .55),
+              );
+              const phase = now * (.006 + frequency * .018) + item.particle.seed;
+              for (let step = 1; step <= 8; step++) {
+                const progress = step / 8;
+                const taper = Math.sin(progress * Math.PI) * .72;
+                const wave = Math.sin(progress * cycles * Math.PI * 2 - phase)
+                  * waveAmplitude
+                  * taper;
+                hueBands[band].lineTo(
+                  startX + lengthX * progress + normalX * wave,
+                  startY + lengthY * progress + normalY * wave,
+                );
+              }
+            } else {
+              hueBands[band].lineTo(item.sx, item.sy);
+            }
+          }
+          for (let band = 0; band < hueBands.length; band++) {
+            trailCtx.strokeStyle = `hsl(${band * 30 + 15},92%,62%)`;
+            trailCtx.stroke(hueBands[band]);
+          }
+          trailCtx.restore();
+        }
+        ctx.save();
+        ctx.globalCompositeOperation = "source-over";
+        ctx.drawImage(trailCanvas, 0, 0, w, h);
+        ctx.restore();
+      }
+
       if (solidifyRef.current && meshRef.current?.faces.length) {
         const mesh = meshRef.current;
         const meshProjected = mesh.vertices.map((vertex) => transform(vertex, w, h));
-        const previewStride = Math.max(1, Math.ceil(mesh.faces.length / 9000));
+        const wireframeStride = Math.max(1, Math.ceil(mesh.faces.length / 7000));
         const triangles: {
-          a: number; b: number; c: number; z: number; light: number;
+          a: number; b: number; c: number; z: number; light: number; outline: boolean;
         }[] = [];
-        for (let index = 0; index < mesh.faces.length; index += previewStride) {
+        for (let index = 0; index < mesh.faces.length; index++) {
           const [a, b, c] = mesh.faces[index];
+          const pa = meshProjected[a], pb = meshProjected[b], pc = meshProjected[c];
+          const screenArea = (pb.x - pa.x) * (pc.y - pa.y) - (pb.y - pa.y) * (pc.x - pa.x);
+          if (screenArea >= -.01) continue;
           const va = mesh.vertices[a], vb = mesh.vertices[b], vc = mesh.vertices[c];
           const abx = vb.x - va.x, aby = vb.y - va.y, abz = vb.z - va.z;
           const acx = vc.x - va.x, acy = vc.y - va.y, acz = vc.z - va.z;
@@ -477,6 +1418,7 @@ export default function DustForge() {
             a, b, c,
             z: (meshProjected[a].z + meshProjected[b].z + meshProjected[c].z) / 3,
             light,
+            outline: index % wireframeStride === 0,
           });
         }
         triangles.sort((a, b) => b.z - a.z);
@@ -492,11 +1434,190 @@ export default function DustForge() {
           ctx.lineTo(b.x, b.y);
           ctx.lineTo(c.x, c.y);
           ctx.closePath();
-          ctx.fillStyle = `hsla(${158 + triangle.light * 10},55%,${9 + triangle.light * 19}%,.82)`;
+          ctx.fillStyle = `hsla(${158 + triangle.light * 10},55%,${9 + triangle.light * 19}%,.94)`;
           ctx.fill();
-          ctx.strokeStyle = `rgba(112,246,194,${.07 + triangle.light * .13})`;
-          ctx.lineWidth = .55;
+          if (triangle.outline) {
+            ctx.strokeStyle = `rgba(112,246,194,${.06 + triangle.light * .1})`;
+            ctx.lineWidth = .45;
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      if (fieldMarkersVisibleRef.current && (sceneEmitters.length || globalFieldActive)) {
+        ctx.save();
+        ctx.globalCompositeOperation = "source-over";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = "700 7px monospace";
+        for (const emitter of sceneEmitters) {
+          const center = transform(emitter, w, h);
+          const isSelected = selectedEmitterIdRef.current === emitter.id;
+          const radiusEdge = transform({
+            x: emitter.x + emitter.radius,
+            y: emitter.y,
+            z: emitter.z,
+          }, w, h);
+          const screenRadius = clamp(
+            Math.hypot(radiusEdge.x - center.x, radiusEdge.y - center.y),
+            18,
+            Math.min(w, h) * .42,
+          );
+          const hue = emitter.kind === "speaker" || emitter.kind === "directionalSpeaker"
+            ? emitter.frequency * 220
+            : EMITTER_HUES[emitter.kind];
+          let energy = emitter.strength;
+          if (emitter.kind === "directionalSpeaker") {
+            const frequencyIndex = activeSpectrum
+              ? Math.min(
+                  activeSpectrum.length - 1,
+                  Math.max(0, Math.round(emitter.frequency * (activeSpectrum.length - 1))),
+                )
+              : 0;
+            energy = activeSpectrum ? activeSpectrum[frequencyIndex] / 255 : .08;
+            const beamEnd = transform({
+              x: emitter.x + emitter.directionX * emitter.radius * 2.65,
+              y: emitter.y + emitter.directionY * emitter.radius * 2.65,
+              z: emitter.z + emitter.directionZ * emitter.radius * 2.65,
+            }, w, h);
+            ctx.beginPath();
+            ctx.strokeStyle = `hsla(${hue},92%,68%,${.18 + energy * .45})`;
+            ctx.lineWidth = 1 + energy * 1.8;
+            ctx.moveTo(center.x, center.y);
+            ctx.lineTo(beamEnd.x, beamEnd.y);
+            ctx.stroke();
+            for (let wave = 0; wave < 5; wave++) {
+              const progress = (
+                now * (.00034 + emitter.frequency * .0007)
+                + wave / 5
+              ) % 1;
+              const waveX = center.x + (beamEnd.x - center.x) * progress;
+              const waveY = center.y + (beamEnd.y - center.y) * progress;
+              ctx.beginPath();
+              ctx.strokeStyle = `hsla(${hue},94%,70%,${(1 - progress) * (.14 + energy * .5)})`;
+              ctx.lineWidth = .65 + energy;
+              ctx.arc(waveX, waveY, 3 + progress * screenRadius * .32, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          } else if (emitter.kind === "speaker") {
+            const frequencyIndex = activeSpectrum
+              ? Math.min(
+                activeSpectrum.length - 1,
+                Math.max(0, Math.round(emitter.frequency * (activeSpectrum.length - 1))),
+              )
+              : 0;
+            energy = activeSpectrum ? activeSpectrum[frequencyIndex] / 255 : .08;
+            for (let ring = 0; ring < 3; ring++) {
+              const progress = (
+                now * (.00022 + emitter.frequency * .00052)
+                + ring / 3
+              ) % 1;
+              ctx.beginPath();
+              ctx.strokeStyle = `hsla(${hue},90%,67%,${(1 - progress) * (.12 + energy * .38)})`;
+              ctx.lineWidth = .7 + energy * 1.1;
+              ctx.arc(center.x, center.y, screenRadius * progress, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          } else {
+            ctx.beginPath();
+            ctx.setLineDash(emitter.kind === "repulsor" ? [5, 5] : [2, 4]);
+            ctx.strokeStyle = `hsla(${hue},88%,66%,.24)`;
+            ctx.lineWidth = 1;
+            ctx.arc(center.x, center.y, screenRadius, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ctx.beginPath();
+          ctx.fillStyle = `hsla(${hue},82%,22%,.92)`;
+          ctx.strokeStyle = `hsla(${hue},94%,70%,${.7 + energy * .25})`;
+          ctx.lineWidth = 1.2;
+          ctx.arc(center.x, center.y, 8 + energy * 2.5, 0, Math.PI * 2);
+          ctx.fill();
           ctx.stroke();
+          ctx.fillStyle = `hsl(${hue},95%,84%)`;
+          ctx.fillText(
+            emitter.kind === "attractor"
+              ? "G"
+              : emitter.kind === "repulsor"
+                ? "R"
+                : emitter.kind === "directionalSpeaker"
+                  ? "C"
+                  : "S",
+            center.x,
+            center.y + .5,
+          );
+          if (isSelected) {
+            const handleRadius = 14 + energy * 2.5;
+            ctx.beginPath();
+            ctx.setLineDash([3, 3]);
+            ctx.strokeStyle = `hsla(${hue},98%,84%,.95)`;
+            ctx.lineWidth = 1.25;
+            ctx.arc(center.x, center.y, handleRadius, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(center.x - handleRadius - 4, center.y);
+            ctx.lineTo(center.x + handleRadius + 4, center.y);
+            ctx.moveTo(center.x, center.y - handleRadius - 4);
+            ctx.lineTo(center.x, center.y + handleRadius + 4);
+            ctx.strokeStyle = `hsla(${hue},95%,78%,.55)`;
+            ctx.lineWidth = .75;
+            ctx.stroke();
+          }
+        }
+        if (globalFieldActive) {
+          const center = transform({ x: 0, y: 0, z: 0 }, w, h);
+          const edge = transform({ x: clusterWorldRadius, y: 0, z: 0 }, w, h);
+          const radius = clamp(Math.hypot(edge.x - center.x, edge.y - center.y), 24, Math.min(w, h) * .46);
+          const hue = globalModes.length > 1
+            ? 196
+            : globalRepulsorActive
+              ? 28
+              : globalGalaxyActive
+                ? 276
+                : 172;
+          for (let index = 0; index < globalModes.length; index++) {
+            const mode = globalModes[index];
+            const modeHue = mode === "repulsor" ? 28 : mode === "galaxy" ? 276 : mode === "spinner" ? 188 : 158;
+            ctx.beginPath();
+            ctx.setLineDash(mode === "repulsor" ? [6, 5] : mode === "spinner" ? [1, 4] : [2, 5]);
+            ctx.strokeStyle = `hsla(${modeHue},90%,68%,${.18 + index * .035})`;
+            ctx.lineWidth = 1;
+            ctx.arc(center.x, center.y, radius * (1 - index * .045), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+          if (globalSpinnerActive || globalGalaxyActive) {
+            ctx.beginPath();
+            ctx.strokeStyle = `hsla(${hue},94%,72%,.52)`;
+            ctx.lineWidth = 1.2;
+            ctx.arc(center.x, center.y, radius * .36, now * .0015, now * .0015 + Math.PI * 1.55);
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.fillStyle = `hsla(${hue},82%,23%,.9)`;
+          ctx.strokeStyle = `hsla(${hue},95%,74%,.86)`;
+          ctx.arc(center.x, center.y, 9, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = `hsl(${hue},95%,84%)`;
+          ctx.fillText(
+            globalModes.map((mode) => (
+              mode === "attractor" ? "A" : mode === "repulsor" ? "R" : mode === "spinner" ? "S" : "G"
+            )).join(""),
+            center.x,
+            center.y + .5,
+          );
+          if (explosionVisualRef.current > .015) {
+            const progress = 1 - explosionVisualRef.current;
+            ctx.beginPath();
+            ctx.strokeStyle = `hsla(18,98%,68%,${explosionVisualRef.current * .8})`;
+            ctx.lineWidth = 1 + explosionVisualRef.current * 3;
+            ctx.arc(center.x, center.y, radius * (.18 + progress * 1.05), 0, Math.PI * 2);
+            ctx.stroke();
+            explosionVisualRef.current *= .94;
+          }
         }
         ctx.restore();
       }
@@ -506,9 +1627,8 @@ export default function DustForge() {
         ctx.globalCompositeOperation = "lighter";
         for (let i = 0; i < projected.length; i += 9) {
           const item = projected[i];
-          const hue = item.particle.heat > .08 ? 38 : item.particle.hue;
           ctx.beginPath();
-          ctx.fillStyle = `hsla(${hue},75%,58%,${.014 + hazeRef.current * .032})`;
+          ctx.fillStyle = `hsla(${item.hue},75%,58%,${.014 + hazeRef.current * .032})`;
           ctx.arc(item.sx, item.sy, item.size * (4.2 + hazeRef.current * 3), 0, Math.PI * 2);
           ctx.fill();
         }
@@ -518,21 +1638,29 @@ export default function DustForge() {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
       for (const item of projected) {
-        const { particle, sx, sy, size, alpha } = item;
+        const { particle, sx, sy, previousSx, previousSy, size, alpha, speedAmount, hue } = item;
         const displayAlpha = solidifyRef.current ? alpha * .22 : alpha;
-        const hue = particle.heat > .08 ? 27 + particle.heat * 34 : particle.hue;
-        const speed = Math.sqrt(particle.vx ** 2 + particle.vy ** 2) * 330;
-        if (speed > .7 && size > .75) {
+        const renderModeNow = renderModeRef.current;
+        if (renderModeNow === "vectors" || (item.speed * 330 > .7 && size > .75)) {
+          const vectorScale = renderModeNow === "vectors" ? 7 + speedAmount * 14 : 2.2;
           ctx.beginPath();
-          ctx.strokeStyle = `hsla(${hue},90%,67%,${clamp(displayAlpha * .18, .015, .24)})`;
-          ctx.lineWidth = Math.max(.35, size * .45);
-          ctx.moveTo(sx - particle.vx * 240, sy - particle.vy * 240);
+          ctx.strokeStyle = `hsla(${hue},94%,68%,${clamp(displayAlpha * (renderModeNow === "vectors" ? .52 : .18), .015, .7)})`;
+          ctx.lineWidth = Math.max(.35, size * (renderModeNow === "vectors" ? .62 : .45));
+          ctx.moveTo(sx - (sx - previousSx) * vectorScale, sy - (sy - previousSy) * vectorScale);
           ctx.lineTo(sx, sy);
           ctx.stroke();
         }
+        if (renderModeNow === "glow") {
+          ctx.beginPath();
+          ctx.fillStyle = `hsla(${hue},92%,62%,${clamp(displayAlpha * .13, .01, .2)})`;
+          ctx.arc(sx, sy, size * (2.7 + speedAmount * 1.8), 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.beginPath();
-        ctx.fillStyle = `hsla(${hue},${particle.heat > .08 ? 100 : 82}%,${particle.heat > .08 ? 67 : 64}%,${clamp(displayAlpha * .72, .025, .82)})`;
-        ctx.arc(sx, sy, size + particle.heat * 1.7, 0, Math.PI * 2);
+        const saturation = colorModeRef.current === "velocity" ? 96 : particle.heat > .08 ? 100 : 82;
+        const lightness = colorModeRef.current === "velocity" ? 58 + speedAmount * 15 : particle.heat > .08 ? 67 : 64;
+        ctx.fillStyle = `hsla(${hue},${saturation}%,${lightness}%,${clamp(displayAlpha * .72, .025, .82)})`;
+        ctx.arc(sx, sy, renderModeNow === "vectors" ? Math.max(.45, size * .66) : size + particle.heat * 1.7, 0, Math.PI * 2);
         ctx.fill();
         if (size > 1.4) {
           ctx.fillStyle = `rgba(226,255,246,${clamp(displayAlpha * .26, .012, .28)})`;
@@ -549,17 +1677,60 @@ export default function DustForge() {
       ctx.fillRect(0, 0, w, h);
 
       if (pointer.inside && pointer.mode !== "orbit" && pointer.mode !== "pan") {
+        const placementKind = emitterToolRef.current;
+        const activeHue = placementKind === "speaker" || placementKind === "directionalSpeaker"
+          ? speakerBandRef.current * 220
+          : placementKind
+            ? EMITTER_HUES[placementKind]
+            : FORCE_HUES[toolRef.current];
         ctx.beginPath();
-        ctx.strokeStyle = pointer.down ? "rgba(190,255,229,.96)" : "rgba(142,243,204,.58)";
+        ctx.strokeStyle = `hsla(${activeHue},90%,72%,${pointer.down ? .96 : .58})`;
         ctx.lineWidth = pointer.down ? 1.3 : 1;
         ctx.setLineDash(pointer.down ? [] : [3, 6]);
         ctx.arc(pointer.x, pointer.y, radiusRef.current, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.beginPath();
-        ctx.fillStyle = "#d5ffef";
-        ctx.arc(pointer.x, pointer.y, 1.8, 0, Math.PI * 2);
-        ctx.fill();
+        if (placementKind) {
+          ctx.beginPath();
+          ctx.moveTo(pointer.x - 9, pointer.y);
+          ctx.lineTo(pointer.x + 9, pointer.y);
+          ctx.moveTo(pointer.x, pointer.y - 9);
+          ctx.lineTo(pointer.x, pointer.y + 9);
+          ctx.stroke();
+          ctx.fillStyle = `hsl(${activeHue},95%,84%)`;
+          ctx.font = "700 7px monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(
+            placementKind === "attractor" ? "G" : placementKind === "repulsor" ? "R" : "S",
+            pointer.x,
+            pointer.y + .5,
+          );
+        } else if (toolRef.current === "hose" || toolRef.current === "wind") {
+          const direction = hoseDirectionRef.current;
+          const normalX = -direction.y;
+          const normalY = direction.x;
+          const rayLength = radiusRef.current * (1.05 + flowMultiplier(flowModeRef.current, now) * .22);
+          ctx.lineWidth = pointer.down ? 1.2 : .75;
+          for (const offset of [-.28, 0, .28]) {
+            ctx.beginPath();
+            ctx.moveTo(
+              pointer.x + normalX * radiusRef.current * offset,
+              pointer.y + normalY * radiusRef.current * offset,
+            );
+            ctx.lineTo(
+              pointer.x + direction.x * rayLength + normalX * radiusRef.current * offset * .45,
+              pointer.y + direction.y * rayLength + normalY * radiusRef.current * offset * .45,
+            );
+            ctx.stroke();
+          }
+        }
+        if (!placementKind) {
+          ctx.beginPath();
+          ctx.fillStyle = `hsl(${activeHue},95%,82%)`;
+          ctx.arc(pointer.x, pointer.y, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       frames++;
@@ -570,6 +1741,7 @@ export default function DustForge() {
       }
       if (now - countReportedAt > 500) {
         setDisplayedCount(particlesRef.current.length);
+        setSoundLevel(latestSoundLevel);
         countReportedAt = now;
       }
       animation = requestAnimationFrame(draw);
@@ -638,7 +1810,13 @@ export default function DustForge() {
   };
 
   const selected = events.find((event) => event.id === selectedEvent) ?? events[events.length - 1];
-  const activeLabel = TOOLS.find((item) => item.id === tool)?.label ?? "Magnet";
+  const selectedEmitter = fieldEmitters.find((emitter) => emitter.id === selectedEmitterId) ?? null;
+  const selectedEmitterLabel = selectedEmitter
+    ? EMITTER_OPTIONS.find((option) => option.id === selectedEmitter.kind)?.label ?? "Effector"
+    : "";
+  const activeLabel = emitterTool
+    ? `${EMITTER_OPTIONS.find((item) => item.id === emitterTool)?.label ?? "Field"} emitter`
+    : TOOLS.find((item) => item.id === tool)?.label ?? "Magnet";
   const meshQuality = meshResolution >= 88 ? "Ultra" : meshResolution >= 56 ? "High" : meshResolution >= 36 ? "Studio" : "Draft";
   const meshReady = solidify && !meshing && meshStats.faces > 0;
 
@@ -702,6 +1880,421 @@ export default function DustForge() {
               <input aria-label="Depth haze" type="range" min="0" max="100" value={haze} onChange={(e) => setHaze(+e.target.value)} />
             </label>
           </div>
+          <div className={`rail-section dynamics-control ${tool === "hose" || tool === "wind" ? "flow-active" : ""}`}>
+            <div className="rail-head"><span>AIR FLOW</span><b>drag to aim</b></div>
+            <fieldset className="rail-choice" aria-label="Air flow behavior">
+              {FLOW_MODES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className={flowMode === mode.id ? "active" : ""}
+                  aria-pressed={flowMode === mode.id}
+                  onClick={() => setFlowMode(mode.id)}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </fieldset>
+            <div className="rail-subhead">PARTICLE COLOR</div>
+            <fieldset className="rail-choice" aria-label="Particle color mode">
+              {COLOR_MODES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className={colorMode === mode.id ? "active" : ""}
+                  aria-pressed={colorMode === mode.id}
+                  onClick={() => setColorMode(mode.id)}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </fieldset>
+            <div className="rail-subhead">DISPLAY</div>
+            <fieldset className="rail-choice" aria-label="Particle display mode">
+              {RENDER_MODES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className={renderMode === mode.id ? "active" : ""}
+                  aria-pressed={renderMode === mode.id}
+                  onClick={() => setRenderMode(mode.id)}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </fieldset>
+            <button
+              type="button"
+              className={`rail-toggle ${trailsEnabled ? "active" : ""}`}
+              aria-pressed={trailsEnabled}
+              onClick={() => setTrailsEnabled((enabled) => !enabled)}
+            >
+              <span>Particle trails</span><b>{trailsEnabled ? "ON" : "OFF"}</b>
+            </button>
+            <label className={`rail-control ${trailsEnabled ? "" : "disabled"}`}>
+              <span>Trail intensity</span><b>{trailIntensity}%</b>
+              <input
+                aria-label="Particle trail intensity"
+                type="range"
+                min="0"
+                max="100"
+                value={trailIntensity}
+                disabled={!trailsEnabled}
+                onChange={(event) => setTrailIntensity(+event.target.value)}
+              />
+            </label>
+            <label className={`rail-control ${trailsEnabled ? "" : "disabled"}`}>
+              <span>Trail length</span><b>{trailLength}%</b>
+              <input
+                aria-label="Particle trail length"
+                type="range"
+                min="5"
+                max="100"
+                value={trailLength}
+                disabled={!trailsEnabled}
+                onChange={(event) => setTrailLength(+event.target.value)}
+              />
+            </label>
+          </div>
+          <div className={`rail-section emitter-control ${emitterTool ? "placing" : ""}`}>
+            <div className="rail-head">
+              <span>3D EMITTERS</span><b>{fieldEmitters.length}</b>
+            </div>
+            <fieldset className="emitter-choice" aria-label="Persistent 3D emitter type">
+              {EMITTER_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={emitterTool === option.id ? `active emitter-${option.id}` : ""}
+                  aria-pressed={emitterTool === option.id}
+                  onClick={() => chooseEmitterTool(option.id)}
+                >
+                  <span>{option.glyph}</span>{option.label}
+                </button>
+              ))}
+            </fieldset>
+            <small className="emitter-help">
+              LEFT place/select/drag · RIGHT marker remove · Cannon aims toward scene center
+            </small>
+            <label className="rail-control">
+              <span>Placement depth</span><b>{placementDepth > 0 ? "+" : ""}{placementDepth}</b>
+              <input
+                aria-label="3D emitter placement depth"
+                type="range"
+                min="-100"
+                max="100"
+                value={placementDepth}
+                onChange={(event) => setPlacementDepth(+event.target.value)}
+              />
+            </label>
+            <label className={`rail-control ${
+              emitterTool === "speaker" || emitterTool === "directionalSpeaker" ? "" : "disabled"
+            }`}>
+              <span>Speaker frequency</span><b>{speakerFrequencyLabel(speakerBand / 100)}</b>
+              <input
+                aria-label="3D speaker frequency"
+                type="range"
+                min="0"
+                max="100"
+                value={speakerBand}
+                disabled={emitterTool !== "speaker" && emitterTool !== "directionalSpeaker"}
+                onChange={(event) => setSpeakerBand(+event.target.value)}
+              />
+            </label>
+            {fieldEmitters.length > 0 && (
+              <>
+                <p className="rail-subhead">PLACED EFFECTORS</p>
+                <fieldset className="placed-emitter-list" aria-label="Placed effectors">
+                  {fieldEmitters.map((emitter) => {
+                    const option = EMITTER_OPTIONS.find((item) => item.id === emitter.kind);
+                    return (
+                      <button
+                        key={emitter.id}
+                        type="button"
+                        className={selectedEmitterId === emitter.id ? "active" : ""}
+                        aria-pressed={selectedEmitterId === emitter.id}
+                        title={`${option?.label ?? "Effector"} ${emitter.id} · right-click to remove`}
+                        onClick={() => selectFieldEmitter(emitter.id)}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          replaceFieldEmitters(
+                            fieldEmittersRef.current.filter((item) => item.id !== emitter.id),
+                          );
+                        }}
+                      >
+                        <span>{option?.glyph ?? "•"}</span>
+                        {option?.label ?? "Field"} {emitter.id}
+                      </button>
+                    );
+                  })}
+                </fieldset>
+              </>
+            )}
+            {selectedEmitter && (
+              <div className="emitter-position-editor">
+                <div className="emitter-position-head">
+                  <span>{selectedEmitterLabel} {selectedEmitter.id}</span>
+                  <b>POSITION</b>
+                </div>
+                {(["x", "y", "z"] as const).map((axis) => (
+                  <label className={`rail-control axis-${axis}`} key={axis}>
+                    <span>{axis.toUpperCase()} axis</span>
+                    <b>{selectedEmitter[axis].toFixed(2)}</b>
+                    <input
+                      aria-label={`Selected effector ${axis.toUpperCase()} position`}
+                      type="range"
+                      min="-500"
+                      max="500"
+                      step="1"
+                      value={Math.round(selectedEmitter[axis] * 100)}
+                      onChange={(event) => {
+                        updateSelectedEmitterAxis(axis, +event.target.value / 100);
+                      }}
+                    />
+                  </label>
+                ))}
+                <small>Drag the selected marker to move in view · use X/Y/Z for exact depth</small>
+                <button
+                  type="button"
+                  className="remove-selected-emitter"
+                  onClick={() => {
+                    replaceFieldEmitters(
+                      fieldEmittersRef.current.filter((item) => item.id !== selectedEmitter.id),
+                    );
+                  }}
+                >
+                  REMOVE SELECTED
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              className={`rail-toggle ${fieldMarkersVisible ? "active" : ""}`}
+              aria-pressed={fieldMarkersVisible}
+              onClick={() => setFieldMarkersVisible((visible) => !visible)}
+            >
+              <span>Show field markers</span><b>{fieldMarkersVisible ? "VISIBLE" : "HIDDEN"}</b>
+            </button>
+            <p className="rail-subhead">FIELD TUNING</p>
+            <label className="rail-control">
+              <span>Gravity gain</span><b>{gravityGain}%</b>
+              <input
+                aria-label="Gravity effector gain"
+                type="range"
+                min="0"
+                max="200"
+                value={gravityGain}
+                onChange={(event) => setGravityGain(+event.target.value)}
+              />
+            </label>
+            <label className="rail-control">
+              <span>Repulsion gain</span><b>{repulsionGain}%</b>
+              <input
+                aria-label="Repulsion effector gain"
+                type="range"
+                min="0"
+                max="200"
+                value={repulsionGain}
+                onChange={(event) => setRepulsionGain(+event.target.value)}
+              />
+            </label>
+            <label className="rail-control">
+              <span>Speaker gain</span><b>{speakerGain}%</b>
+              <input
+                aria-label="Speaker effector gain"
+                type="range"
+                min="0"
+                max="200"
+                value={speakerGain}
+                onChange={(event) => setSpeakerGain(+event.target.value)}
+              />
+            </label>
+            <label className="rail-control">
+              <span>Field softening</span><b>{fieldSoftening}%</b>
+              <input
+                aria-label="Field center softening"
+                type="range"
+                min="0"
+                max="100"
+                value={fieldSoftening}
+                onChange={(event) => setFieldSoftening(+event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="clear-emitters"
+              disabled={fieldEmitters.length === 0}
+              onClick={() => replaceFieldEmitters([])}
+            >
+              CLEAR ALL EMITTERS
+            </button>
+          </div>
+          <div className="rail-section global-field-control">
+            <div className="rail-head">
+              <span>GLOBAL FIELD</span>
+              <b>{globalFieldModes.length === 0 ? "OFF" : `${globalFieldModes.length} STACK · ${Math.min(clusterLoad, 999)}%`}</b>
+            </div>
+            <fieldset className="rail-choice global-field-choice" aria-label="Combined global center effectors">
+              <button
+                type="button"
+                className={globalFieldModes.length === 0 ? "active" : ""}
+                aria-pressed={globalFieldModes.length === 0}
+                onClick={clearGlobalFields}
+              >
+                Off
+              </button>
+              {GLOBAL_FIELD_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  className={globalFieldModes.includes(option.id) ? "active" : ""}
+                  aria-pressed={globalFieldModes.includes(option.id)}
+                  onClick={() => chooseGlobalField(option.id)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </fieldset>
+            <small className="emitter-help">Select multiple effects to combine their forces at the center.</small>
+            <label className={`rail-control ${globalFieldModes.length === 0 ? "disabled" : ""}`}>
+              <span>Global strength</span><b>{globalFieldStrength}%</b>
+              <input
+                aria-label="Global effector strength"
+                type="range"
+                min="0"
+                max="200"
+                value={globalFieldStrength}
+                disabled={globalFieldModes.length === 0}
+                onChange={(event) => setGlobalFieldStrength(+event.target.value)}
+              />
+            </label>
+            <label className={`rail-control ${globalFieldModes.length === 0 ? "disabled" : ""}`}>
+              <span>Cluster size</span><b>{clusterRadius}%</b>
+              <input
+                aria-label="Critical cluster size"
+                type="range"
+                min="10"
+                max="100"
+                value={clusterRadius}
+                disabled={globalFieldModes.length === 0}
+                onChange={(event) => setClusterRadius(+event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className={`rail-toggle ${criticalMassEnabled ? "active" : ""}`}
+              aria-pressed={criticalMassEnabled}
+              disabled={globalFieldModes.length === 0}
+              onClick={() => setCriticalMassEnabled((enabled) => !enabled)}
+            >
+              <span>Critical-mass burst</span><b>{criticalMassEnabled ? "ARMED" : "OFF"}</b>
+            </button>
+            <label className={`rail-control ${
+              globalFieldModes.length > 0 && criticalMassEnabled ? "" : "disabled"
+            }`}>
+              <span>Critical mass</span><b>{criticalMass}%</b>
+              <input
+                aria-label="Critical mass threshold"
+                type="range"
+                min="10"
+                max="95"
+                value={criticalMass}
+                disabled={globalFieldModes.length === 0 || !criticalMassEnabled}
+                onChange={(event) => setCriticalMass(+event.target.value)}
+              />
+            </label>
+            <label className={`rail-control ${
+              globalFieldModes.length > 0 && criticalMassEnabled ? "" : "disabled"
+            }`}>
+              <span>Explosion power</span><b>{explosionStrength}%</b>
+              <input
+                aria-label="Critical mass explosion power"
+                type="range"
+                min="10"
+                max="200"
+                value={explosionStrength}
+                disabled={globalFieldModes.length === 0 || !criticalMassEnabled}
+                onChange={(event) => setExplosionStrength(+event.target.value)}
+              />
+            </label>
+            <small className="emitter-help">
+              {explosionCount > 0
+                ? `${explosionCount} burst${explosionCount === 1 ? "" : "s"} · reloads after particles regroup`
+                : "Galaxy adds orbital gravity; burst triggers when cluster mass reaches threshold"}
+            </small>
+          </div>
+          <div className={`rail-section sound-control ${audioPlaying && audioReactive ? "sound-active" : ""}`}>
+            <div className="rail-head">
+              <span>SOUND FIELD</span>
+              <b>{audioPlaying ? `${soundLevel}%` : musicName ? "READY" : "OFF"}</b>
+            </div>
+            <label className={`music-upload ${recording ? "disabled" : ""}`}>
+              <input
+                aria-label="Load music file"
+                type="file"
+                accept="audio/*"
+                disabled={recording}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void loadMusic(file);
+                  event.target.value = "";
+                }}
+              />
+              <span>LOAD MUSIC</span>
+              <b title={musicName}>{musicName || "MP3 / WAV"}</b>
+            </label>
+            <div className="sound-actions">
+              <button
+                type="button"
+                disabled={!musicName}
+                onClick={() => void toggleMusic()}
+              >
+                {audioPlaying ? "Ⅱ PAUSE" : "▶ PLAY"}
+              </button>
+              <button
+                type="button"
+                className={audioReactive ? "active" : ""}
+                aria-pressed={audioReactive}
+                disabled={!musicName}
+                onClick={() => setAudioReactive((enabled) => !enabled)}
+              >
+                3D FORCE
+              </button>
+            </div>
+            <div className="sound-spectrum" role="img" aria-label="Sound frequency colors from low red to high blue">
+              <span>LOW</span><i /><span>HIGH</span>
+            </div>
+            <label className={`rail-control ${musicName ? "" : "disabled"}`}>
+              <span>Sensitivity</span><b>{audioSensitivity}%</b>
+              <input
+                aria-label="Sound force sensitivity"
+                type="range"
+                min="0"
+                max="200"
+                value={audioSensitivity}
+                disabled={!musicName}
+                onChange={(event) => setAudioSensitivity(+event.target.value)}
+              />
+            </label>
+            <div
+              className="sound-meter"
+              role="progressbar"
+              aria-label="Sound level"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={soundLevel}
+            >
+              <i style={{ width: `${soundLevel}%` }} />
+            </div>
+            <button
+              type="button"
+              className={`record-button ${recording ? "recording" : ""}`}
+              onClick={recording ? stopRecording : startRecording}
+            >
+              {recording ? "■ STOP + SAVE" : "● RECORD VIDEO"}
+            </button>
+            <small className="media-message">{mediaMessage}</small>
+          </div>
           <div className="rail-section particle-control">
             <div className="rail-head"><span>POINTS</span><b>{displayedCount.toLocaleString()}</b></div>
             <div className="point-stepper">
@@ -745,9 +2338,38 @@ export default function DustForge() {
               pointer.lastY = pointer.y;
               pointer.x = x;
               pointer.y = y;
+              const motion = Math.sqrt(pointer.dx ** 2 + pointer.dy ** 2);
+              if (
+                motion > .4
+                && (toolRef.current === "hose" || toolRef.current === "wind")
+                && !emitterToolRef.current
+                && pointer.mode !== "orbit"
+                && pointer.mode !== "pan"
+              ) {
+                hoseDirectionRef.current = {
+                  x: pointer.dx / motion,
+                  y: pointer.dy / motion,
+                };
+              }
               if (!pointer.down) return;
               const camera = cameraRef.current;
-              if (pointer.mode === "orbit") {
+              if (pointer.mode === "moveEmitter") {
+                const selectedId = selectedEmitterIdRef.current;
+                if (selectedId === null) return;
+                const position = screenPointToWorld(
+                  x,
+                  y,
+                  moveEmitterViewZRef.current,
+                  camera,
+                  box.width,
+                  box.height,
+                );
+                updateFieldEmitterPosition(selectedId, {
+                  x: position.x + moveEmitterOffsetRef.current.x,
+                  y: position.y + moveEmitterOffsetRef.current.y,
+                  z: position.z + moveEmitterOffsetRef.current.z,
+                });
+              } else if (pointer.mode === "orbit") {
                 camera.yaw += pointer.dx * .008;
                 camera.pitch = clamp(camera.pitch + pointer.dy * .008, -1.45, 1.45);
                 updateCameraReadout();
@@ -755,25 +2377,88 @@ export default function DustForge() {
                 camera.panX += pointer.dx;
                 camera.panY += pointer.dy;
                 updateCameraReadout();
-              } else if (pointer.mode === "sculpt" && performance.now() - lastApplyRef.current > 12) {
+              } else if (
+                pointer.mode === "sculpt"
+                && toolRef.current !== "hose"
+                && toolRef.current !== "wind"
+                && performance.now() - lastApplyRef.current > 12
+              ) {
                 applyBrushRef.current(x, y);
                 lastApplyRef.current = performance.now();
               }
             }}
             onPointerDown={(event) => {
-              event.currentTarget.setPointerCapture(event.pointerId);
               const box = event.currentTarget.getBoundingClientRect();
-              const orbit = event.button === 2 || (event.button === 0 && event.altKey);
-              const pan = event.button === 1 || (event.button === 0 && event.shiftKey);
               const x = event.clientX - box.left;
               const y = event.clientY - box.top;
+              const emitterKind = emitterToolRef.current;
+              if (event.button === 2 && fieldMarkersVisibleRef.current) {
+                const removed = removeFieldEmitter(x, y, box.width, box.height);
+                if (removed) {
+                  pointerRef.current = {
+                    x, y, lastX: x, lastY: y, dx: 0, dy: 0,
+                    down: false, inside: true, mode: "idle", applied: false,
+                  };
+                  return;
+                }
+              }
+              const shouldOrbit = event.button === 2 || (event.button === 0 && event.altKey);
+              const shouldPan = event.button === 1 || (event.button === 0 && event.shiftKey);
+              if (
+                event.button === 0
+                && !shouldOrbit
+                && !shouldPan
+                && fieldMarkersVisibleRef.current
+              ) {
+                const selectedEmitter = findFieldEmitterAt(x, y, box.width, box.height);
+                if (selectedEmitter) {
+                  selectFieldEmitter(selectedEmitter.id);
+                  const projectedEmitter = projectPoint(
+                    selectedEmitter,
+                    cameraRef.current,
+                    box.width,
+                    box.height,
+                  );
+                  moveEmitterViewZRef.current = projectedEmitter.z;
+                  const pointerWorld = screenPointToWorld(
+                    x,
+                    y,
+                    projectedEmitter.z,
+                    cameraRef.current,
+                    box.width,
+                    box.height,
+                  );
+                  moveEmitterOffsetRef.current = {
+                    x: selectedEmitter.x - pointerWorld.x,
+                    y: selectedEmitter.y - pointerWorld.y,
+                    z: selectedEmitter.z - pointerWorld.z,
+                  };
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  pointerRef.current = {
+                    x, y, lastX: x, lastY: y, dx: 0, dy: 0,
+                    down: true, inside: true, mode: "moveEmitter", applied: false,
+                  };
+                  return;
+                }
+              }
+              if (emitterKind) {
+                pointerRef.current = {
+                  x, y, lastX: x, lastY: y, dx: 0, dy: 0,
+                  down: false, inside: true, mode: "idle", applied: false,
+                };
+                if (event.button === 0) {
+                  placeFieldEmitter(emitterKind, x, y, box.width, box.height);
+                }
+                return;
+              }
+              event.currentTarget.setPointerCapture(event.pointerId);
               pointerRef.current = {
-                x, y, lastX: x, lastY: y, dx: 0, dy: 0,
-                down: true, inside: true,
-                mode: orbit ? "orbit" : pan ? "pan" : "sculpt",
-                applied: false,
-              };
-              if (!orbit && !pan) {
+                  x, y, lastX: x, lastY: y, dx: 0, dy: 0,
+                  down: true, inside: true,
+                  mode: shouldOrbit ? "orbit" : shouldPan ? "pan" : "sculpt",
+                  applied: false,
+                };
+              if (!shouldOrbit && !shouldPan) {
                 applyBrushRef.current(x, y);
                 lastApplyRef.current = performance.now();
               }
@@ -786,6 +2471,13 @@ export default function DustForge() {
             <div className="view-stats">
               <span>{fps} FPS</span>
               <span>{solidify ? `${meshStats.faces.toLocaleString()} POLYGONS` : `${displayedCount.toLocaleString()} GPU POINTS`}</span>
+              <span>{colorMode.toUpperCase()} COLOR</span>
+              {fieldEmitters.length > 0 && <span>{fieldEmitters.length} EMITTERS</span>}
+              {globalFieldModes.length > 0 && (
+                <span>{globalFieldModes.map((mode) => mode.toUpperCase()).join("+")} {Math.min(clusterLoad, 999)}% MASS</span>
+              )}
+              {!fieldMarkersVisible && <span>MARKERS HIDDEN</span>}
+              {audioPlaying && audioReactive && <span>{soundLevel}% SOUND</span>}
               <span>{cameraReadout.zoom}% ZOOM</span>
             </div>
           </div>
@@ -836,7 +2528,13 @@ export default function DustForge() {
           </section>
           <div className="active-brush">
             <span className={brushPulse ? "pulse" : ""}>{activeLabel}</span>
-            <small>left-drag sculpt</small>
+            <small>
+              {emitterTool
+                ? `depth ${placementDepth > 0 ? "+" : ""}${placementDepth} · left place · right remove`
+                : tool === "hose" || tool === "wind"
+                ? `${flowMode} flow · drag to aim`
+                : `${renderMode} · ${trailsEnabled ? "trails on" : "trails off"}`}
+            </small>
           </div>
           <div className="camera-readout">
             <span>YAW {cameraReadout.yaw}°</span>
@@ -856,8 +2554,8 @@ export default function DustForge() {
             }}>−</button>
           </div>
           <div className="viewport-hint">
-            <span><b>LEFT</b> sculpt</span>
-            <span><b>RIGHT / ALT+LEFT</b> orbit</span>
+            <span><b>LEFT</b> {emitterTool ? "place / drag effector" : "sculpt / drag effector"}</span>
+            <span><b>RIGHT</b> marker remove / elsewhere orbit</span>
             <span><b>MIDDLE / SHIFT+LEFT</b> pan</span>
             <span><b>WHEEL</b> zoom</span>
           </div>

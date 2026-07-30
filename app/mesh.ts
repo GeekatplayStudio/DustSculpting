@@ -8,6 +8,14 @@ export type SolidMesh = {
 
 const EXPORT_SCALE = 50;
 const SURFACE_NEIGHBORS = 8;
+const CUBE_FACES = [
+  { normal: { x: 1, y: 0, z: 0 }, u: { x: 0, y: 0, z: -1 }, v: { x: 0, y: 1, z: 0 } },
+  { normal: { x: -1, y: 0, z: 0 }, u: { x: 0, y: 0, z: 1 }, v: { x: 0, y: 1, z: 0 } },
+  { normal: { x: 0, y: 1, z: 0 }, u: { x: 1, y: 0, z: 0 }, v: { x: 0, y: 0, z: -1 } },
+  { normal: { x: 0, y: -1, z: 0 }, u: { x: 1, y: 0, z: 0 }, v: { x: 0, y: 0, z: 1 } },
+  { normal: { x: 0, y: 0, z: 1 }, u: { x: 1, y: 0, z: 0 }, v: { x: 0, y: 1, z: 0 } },
+  { normal: { x: 0, y: 0, z: -1 }, u: { x: -1, y: 0, z: 0 }, v: { x: 0, y: 1, z: 0 } },
+] as const;
 
 function length(point: Point3D) {
   return Math.sqrt(point.x ** 2 + point.y ** 2 + point.z ** 2);
@@ -44,8 +52,13 @@ function sampleSurfaceRadius(direction: Point3D, candidates: Point3D[]) {
   return Math.max(.12, Math.min(2.4, totalWeight ? weightedRadius / totalWeight : 1));
 }
 
-function averageRadius(vertices: Point3D[]) {
-  return vertices.reduce((total, vertex) => total + length(vertex), 0) / Math.max(1, vertices.length);
+function normalize(point: Point3D) {
+  const magnitude = length(point) || 1;
+  return {
+    x: point.x / magnitude,
+    y: point.y / magnitude,
+    z: point.z / magnitude,
+  };
 }
 
 function smoothMesh(mesh: SolidMesh, iterations: number) {
@@ -57,34 +70,29 @@ function smoothMesh(mesh: SolidMesh, iterations: number) {
     adjacency[c].add(a); adjacency[c].add(b);
   }
 
-  let vertices = mesh.vertices;
+  const directions = mesh.vertices.map(normalize);
+  let radii = mesh.vertices.map(length);
   for (let pass = 0; pass < iterations; pass++) {
-    const radiusBefore = averageRadius(vertices);
-    const next = vertices.map((vertex, index) => {
+    const next = radii.map((radius, index) => {
       const neighbors = adjacency[index];
-      if (neighbors.size === 0) return vertex;
-      let x = 0, y = 0, z = 0;
+      if (neighbors.size === 0) return radius;
+      let neighborRadius = 0;
       for (const neighbor of neighbors) {
-        x += vertices[neighbor].x;
-        y += vertices[neighbor].y;
-        z += vertices[neighbor].z;
+        neighborRadius += radii[neighbor];
       }
       const blend = .42;
-      return {
-        x: vertex.x * (1 - blend) + (x / neighbors.size) * blend,
-        y: vertex.y * (1 - blend) + (y / neighbors.size) * blend,
-        z: vertex.z * (1 - blend) + (z / neighbors.size) * blend,
-      };
+      return radius * (1 - blend) + (neighborRadius / neighbors.size) * blend;
     });
-    const radiusAfter = averageRadius(next);
-    const preserveVolume = radiusAfter > 0 ? radiusBefore / radiusAfter : 1;
-    vertices = next.map((vertex) => ({
-      x: vertex.x * preserveVolume,
-      y: vertex.y * preserveVolume,
-      z: vertex.z * preserveVolume,
-    }));
+    radii = next;
   }
-  return { vertices, faces: mesh.faces };
+  return {
+    vertices: directions.map((direction, index) => ({
+      x: direction.x * radii[index],
+      y: direction.y * radii[index],
+      z: direction.z * radii[index],
+    })),
+    faces: mesh.faces,
+  };
 }
 
 export function buildSolidMesh(points: Point3D[], resolution: number, smoothing: number): SolidMesh {
@@ -99,55 +107,51 @@ export function buildSolidMesh(points: Point3D[], resolution: number, smoothing:
   const candidateCount = Math.max(12, Math.ceil(byRadius.length * .62));
   const candidates = byRadius.slice(0, candidateCount).map(({ point }) => point);
 
-  const longitudeSegments = Math.max(16, Math.min(112, Math.round(resolution)));
-  const latitudeSegments = Math.max(10, Math.round(longitudeSegments * .62));
+  const faceSegments = Math.max(8, Math.min(36, Math.round(resolution * .32)));
   const vertices: Point3D[] = [];
   const faces: Triangle[] = [];
+  const vertexByDirection = new Map<string, number>();
 
-  const addDirection = (direction: Point3D) => {
+  const vertexForDirection = (direction: Point3D) => {
+    const key = `${direction.x.toFixed(9)}:${direction.y.toFixed(9)}:${direction.z.toFixed(9)}`;
+    const existing = vertexByDirection.get(key);
+    if (existing !== undefined) return existing;
     const radius = sampleSurfaceRadius(direction, candidates);
+    const index = vertices.length;
     vertices.push({
       x: direction.x * radius,
       y: direction.y * radius,
       z: direction.z * radius,
     });
+    vertexByDirection.set(key, index);
+    return index;
   };
 
-  addDirection({ x: 0, y: 1, z: 0 });
-  for (let latitude = 1; latitude < latitudeSegments; latitude++) {
-    const phi = latitude / latitudeSegments * Math.PI;
-    for (let longitude = 0; longitude < longitudeSegments; longitude++) {
-      const theta = longitude / longitudeSegments * Math.PI * 2;
-      addDirection({
-        x: Math.sin(phi) * Math.cos(theta),
-        y: Math.cos(phi),
-        z: Math.sin(phi) * Math.sin(theta),
-      });
+  for (const face of CUBE_FACES) {
+    const grid: number[][] = [];
+    for (let row = 0; row <= faceSegments; row++) {
+      const v = -1 + row * 2 / faceSegments;
+      const indices: number[] = [];
+      for (let column = 0; column <= faceSegments; column++) {
+        const u = -1 + column * 2 / faceSegments;
+        const direction = normalize({
+          x: face.normal.x + face.u.x * u + face.v.x * v,
+          y: face.normal.y + face.u.y * u + face.v.y * v,
+          z: face.normal.z + face.u.z * u + face.v.z * v,
+        });
+        indices.push(vertexForDirection(direction));
+      }
+      grid.push(indices);
     }
-  }
-  const bottom = vertices.length;
-  addDirection({ x: 0, y: -1, z: 0 });
-
-  const firstRing = 1;
-  for (let longitude = 0; longitude < longitudeSegments; longitude++) {
-    const next = (longitude + 1) % longitudeSegments;
-    faces.push([0, firstRing + next, firstRing + longitude]);
-  }
-
-  for (let latitude = 0; latitude < latitudeSegments - 2; latitude++) {
-    const ring = firstRing + latitude * longitudeSegments;
-    const nextRing = ring + longitudeSegments;
-    for (let longitude = 0; longitude < longitudeSegments; longitude++) {
-      const next = (longitude + 1) % longitudeSegments;
-      faces.push([ring + longitude, ring + next, nextRing + longitude]);
-      faces.push([ring + next, nextRing + next, nextRing + longitude]);
+    for (let row = 0; row < faceSegments; row++) {
+      for (let column = 0; column < faceSegments; column++) {
+        const a = grid[row][column];
+        const b = grid[row][column + 1];
+        const c = grid[row + 1][column + 1];
+        const d = grid[row + 1][column];
+        faces.push([a, b, c], [a, c, d]);
+      }
     }
-  }
-
-  const lastRing = firstRing + (latitudeSegments - 2) * longitudeSegments;
-  for (let longitude = 0; longitude < longitudeSegments; longitude++) {
-    const next = (longitude + 1) % longitudeSegments;
-    faces.push([bottom, lastRing + longitude, lastRing + next]);
   }
 
   return smoothMesh({ vertices, faces }, Math.max(0, Math.min(8, Math.round(smoothing))));

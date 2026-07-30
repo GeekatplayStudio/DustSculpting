@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { createServer } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,22 +44,68 @@ function dependenciesNeedInstall() {
   return statSync(rootLock).mtimeMs > statSync(installedLock).mtimeMs + 1000;
 }
 
-async function portAvailable(port) {
+async function addressAvailable(port, host, ipv6Only = false) {
   return new Promise((resolve) => {
     const server = createServer();
     server.unref();
-    server.once("error", () => resolve(false));
-    server.listen({ host: "0.0.0.0", port }, () => {
+    server.once("error", (error) => {
+      if (
+        host === "::"
+        && (error.code === "EAFNOSUPPORT" || error.code === "EADDRNOTAVAIL")
+      ) {
+        resolve(true);
+        return;
+      }
+      resolve(false);
+    });
+    server.listen({ host, port, ipv6Only }, () => {
       server.close(() => resolve(true));
     });
   });
 }
 
-async function findPort(start = 3000, attempts = 20) {
-  for (let port = start; port < start + attempts; port++) {
+async function addressHasListener(port, host) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host, port });
+    let settled = false;
+    const finish = (inUse) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(inUse);
+    };
+
+    socket.setTimeout(250);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
+}
+
+async function portAvailable(port) {
+  // Windows may allow a second probe server to bind a port already owned by
+  // another Node process. Probe every local address first, then verify that
+  // both IPv4 and IPv6 wildcard addresses can be bound.
+  const probeHosts = new Set(["127.0.0.1", "::1"]);
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family === "IPv4" && !entry.internal) probeHosts.add(entry.address);
+    }
+  }
+  const listeners = await Promise.all(
+    [...probeHosts].map((host) => addressHasListener(port, host)),
+  );
+  if (listeners.some(Boolean)) return false;
+
+  if (!(await addressAvailable(port, "0.0.0.0"))) return false;
+  return addressAvailable(port, "::", true);
+}
+
+async function findPort(start = 3000, end = 65535) {
+  for (let port = start; port <= end; port++) {
     if (await portAvailable(port)) return port;
   }
-  throw new Error(`No available port found between ${start} and ${start + attempts - 1}.`);
+  throw new Error(`No available port found between ${start} and ${end}.`);
 }
 
 function localAddresses(port) {
@@ -121,6 +167,9 @@ async function main() {
   }
 
   const port = await findPort();
+  if (port !== 3000) {
+    console.log(`Port 3000 is already in use. Automatically switching to port ${port}.`);
+  }
   printAddresses(port);
   if (process.env.DUSTFORGE_DRY_RUN === "1") return;
 
