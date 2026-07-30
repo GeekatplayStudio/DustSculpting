@@ -42,6 +42,27 @@ to the new target over several frames.
 The viewport buttons also reset the camera, toggle the grid, and zoom in or out.
 The top-right readout reports zoom, yaw, and pitch.
 
+## Solidify and export
+
+Select **Solidify** in the header to wrap the current particle sculpture in a
+closed triangular surface. The viewport switches to a shaded polygon preview
+while keeping the original points visible as a light overlay.
+
+- **Polygon density** controls the number of generated vertices and triangles.
+  Draft and Studio are best while iterating; High and Ultra create denser export
+  geometry.
+- **Smoothing** applies up to eight volume-preserving passes. Higher values
+  remove faceting and produce a rounder surface.
+- **Remesh** captures the latest particle positions. A completed sculpting
+  stroke also remeshes automatically while Solidify is active.
+- **OBJ** exports indexed vertices and triangular faces.
+- **STL** exports a watertight ASCII triangle mesh suitable for slicers and CAD
+  tools.
+
+Exports use a 50 mm model scale. Solidify creates a closed, star-shaped surface,
+so very deep undercuts or disconnected particle islands may be blended into the
+nearest outer surface.
+
 ## Edit history
 
 Every completed sculpting drag adds an event to the in-memory event stream.
@@ -65,8 +86,10 @@ slow:
 
 1. Reduce Points using the slider or `−500` button.
 2. Reduce Haze, which adds additional glow passes.
-3. Close other graphics-heavy browser tabs.
-4. Use a current desktop browser with hardware acceleration enabled.
+3. Use Studio mesh density while sculpting, then switch to High or Ultra only
+   for the final export.
+4. Close other graphics-heavy browser tabs.
+5. Use a current desktop browser with hardware acceleration enabled.
 
 Touch and pen input use pointer events, but the interface is primarily designed
 for desktop mouse and keyboard control.

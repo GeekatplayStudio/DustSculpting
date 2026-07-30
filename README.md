@@ -19,6 +19,8 @@ storage.
 - Orbit, pan, zoom, grid, and camera-reset controls
 - Undo, redo, scrub, and replay for the in-memory stroke history
 - Responsive canvas rendering for 800–10,000 particles
+- Watertight solid mesh generation with density and volume-preserving smoothing controls
+- OBJ and STL export at a consistent 50 mm model scale
 - Server-rendered application shell with Open Graph metadata
 - Cloudflare Worker and OpenAI Sites-compatible build output
 - Optional Drizzle/D1 scaffolding for future persistence
@@ -48,7 +50,8 @@ Open the local URL printed by Vite. For controls and tool shortcuts, see the
 | `npm run build` | Create the production build in `dist/` |
 | `npm start` | Run the production build locally |
 | `npm test` | Build and run the rendered HTML smoke test |
-| `npm run lint` | Run ESLint |
+| `npm run typecheck` | Check TypeScript and Cloudflare Worker types |
+| `npm run lint` | Run Biome's JavaScript, TypeScript, React, and accessibility checks |
 | `npm run db:generate` | Generate Drizzle migrations after schema changes |
 | `npm audit` | Check installed dependencies for known vulnerabilities |
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { buildSolidMesh, meshToObj, meshToStl, type SolidMesh } from "./mesh";
 
 type Tool =
   | "magnet" | "push" | "pinch" | "vortex" | "turbulence" | "wind"
@@ -19,6 +20,7 @@ type Camera = { yaw: number; pitch: number; zoom: number; panX: number; panY: nu
 
 const MIN_PARTICLES = 800;
 const MAX_PARTICLES = 10000;
+const DEFAULT_MESH_RESOLUTION = 48;
 
 const TOOLS: { id: Tool; glyph: string; label: string; key: string; tone: string }[] = [
   { id: "magnet", glyph: "⌁", label: "Magnet", key: "M", tone: "mint" },
@@ -46,7 +48,7 @@ function makeParticle(origin?: { x: number; y: number; z: number }, spread = 1):
   const v = Math.random();
   const theta = u * Math.PI * 2;
   const phi = Math.acos(2 * v - 1);
-  const shell = Math.pow(Math.random(), .42) * spread;
+  const shell = Math.random() ** .42 * spread;
   const warp = 1 + Math.sin(theta * 3 + phi * 2) * .15;
   return {
     x: (origin?.x ?? 0) + Math.sin(phi) * Math.cos(theta) * shell * warp,
@@ -93,6 +95,10 @@ export default function DustForge() {
   const strengthRef = useRef(.34);
   const hazeRef = useRef(.56);
   const gridVisibleRef = useRef(true);
+  const solidifyRef = useRef(false);
+  const meshRef = useRef<SolidMesh | null>(null);
+  const rebuildMeshRef = useRef<() => void>(() => {});
+  const meshRequestRef = useRef(0);
   const lastApplyRef = useRef(0);
   const applyBrushRef = useRef<(x: number, y: number) => number>(() => 0);
   const eventsRef = useRef<Stroke[]>(INITIAL_EVENTS);
@@ -114,12 +120,18 @@ export default function DustForge() {
   const [brushPulse, setBrushPulse] = useState(false);
   const [cameraReadout, setCameraReadout] = useState({ zoom: 100, yaw: -22, pitch: -5 });
   const [gridVisible, setGridVisible] = useState(true);
+  const [solidify, setSolidify] = useState(false);
+  const [meshResolution, setMeshResolution] = useState(DEFAULT_MESH_RESOLUTION);
+  const [smoothLevel, setSmoothLevel] = useState(3);
+  const [meshStats, setMeshStats] = useState({ vertices: 0, faces: 0 });
+  const [meshing, setMeshing] = useState(false);
 
   useEffect(() => { toolRef.current = tool; }, [tool]);
   useEffect(() => { radiusRef.current = radius; }, [radius]);
   useEffect(() => { strengthRef.current = strength / 100; }, [strength]);
   useEffect(() => { hazeRef.current = haze / 100; }, [haze]);
   useEffect(() => { gridVisibleRef.current = gridVisible; }, [gridVisible]);
+  useEffect(() => { solidifyRef.current = solidify; }, [solidify]);
   useEffect(() => { eventsRef.current = events; }, [events]);
   useEffect(() => { eventIndexRef.current = eventIndex; }, [eventIndex]);
   useEffect(() => { startedAtRef.current = Date.now(); }, []);
@@ -133,6 +145,50 @@ export default function DustForge() {
     const next = clamp(Math.round(value / 100) * 100, MIN_PARTICLES, MAX_PARTICLES);
     particleTargetRef.current = next;
     setParticleTarget(next);
+  }, []);
+
+  const rebuildSolid = useCallback(() => {
+    const request = ++meshRequestRef.current;
+    setMeshing(true);
+    window.requestAnimationFrame(() => {
+      const snapshot = particlesRef.current.map(({ x, y, z }) => ({ x, y, z }));
+      const mesh = buildSolidMesh(snapshot, meshResolution, smoothLevel);
+      if (request !== meshRequestRef.current) return;
+      meshRef.current = mesh;
+      setMeshStats({ vertices: mesh.vertices.length, faces: mesh.faces.length });
+      setMeshing(false);
+    });
+  }, [meshResolution, smoothLevel]);
+
+  useEffect(() => {
+    rebuildMeshRef.current = rebuildSolid;
+  }, [rebuildSolid]);
+
+  useEffect(() => {
+    if (!solidify) {
+      meshRequestRef.current++;
+      setMeshing(false);
+      return;
+    }
+    const timer = window.setTimeout(rebuildSolid, 120);
+    return () => window.clearTimeout(timer);
+  }, [solidify, rebuildSolid]);
+
+  const exportMesh = useCallback((format: "obj" | "stl") => {
+    const mesh = meshRef.current;
+    if (!mesh || mesh.faces.length === 0) return;
+    const contents = format === "obj" ? meshToObj(mesh) : meshToStl(mesh);
+    const blob = new Blob([contents], {
+      type: format === "obj" ? "text/plain;charset=utf-8" : "model/stl",
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `dustforge-solid-${mesh.faces.length}-faces.${format}`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
   }, []);
 
   const resetCamera = useCallback(() => {
@@ -280,7 +336,7 @@ export default function DustForge() {
         const dist = Math.sqrt(dx * dx + dy * dy);
         if (dist > radiusNow) continue;
         affected++;
-        const falloff = Math.pow(1 - dist / radiusNow, 2.45) * strengthNow;
+        const falloff = (1 - dist / radiusNow) ** 2.45 * strengthNow;
         const nx = dx / (dist || 1), ny = dy / (dist || 1);
 
         if (toolNow === "magnet" || toolNow === "pinch") {
@@ -338,7 +394,7 @@ export default function DustForge() {
         ctx.stroke();
       }
       for (let i = 0; i < 8; i++) {
-        const y = horizon + (1 - Math.pow(.72, i + 1)) * (h - horizon);
+        const y = horizon + (1 - .72 ** (i + 1)) * (h - horizon);
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(w, y);
@@ -400,6 +456,51 @@ export default function DustForge() {
       }
       projected.sort((a, b) => b.z - a.z);
 
+      if (solidifyRef.current && meshRef.current?.faces.length) {
+        const mesh = meshRef.current;
+        const meshProjected = mesh.vertices.map((vertex) => transform(vertex, w, h));
+        const previewStride = Math.max(1, Math.ceil(mesh.faces.length / 9000));
+        const triangles: {
+          a: number; b: number; c: number; z: number; light: number;
+        }[] = [];
+        for (let index = 0; index < mesh.faces.length; index += previewStride) {
+          const [a, b, c] = mesh.faces[index];
+          const va = mesh.vertices[a], vb = mesh.vertices[b], vc = mesh.vertices[c];
+          const abx = vb.x - va.x, aby = vb.y - va.y, abz = vb.z - va.z;
+          const acx = vc.x - va.x, acy = vc.y - va.y, acz = vc.z - va.z;
+          const nx = aby * acz - abz * acy;
+          const ny = abz * acx - abx * acz;
+          const nz = abx * acy - aby * acx;
+          const magnitude = Math.sqrt(nx ** 2 + ny ** 2 + nz ** 2) || 1;
+          const light = clamp(.22 + Math.abs((nx * -.34 + ny * -.58 + nz * .74) / magnitude) * .78, .22, 1);
+          triangles.push({
+            a, b, c,
+            z: (meshProjected[a].z + meshProjected[b].z + meshProjected[c].z) / 3,
+            light,
+          });
+        }
+        triangles.sort((a, b) => b.z - a.z);
+        ctx.save();
+        ctx.globalCompositeOperation = "source-over";
+        ctx.lineJoin = "round";
+        for (const triangle of triangles) {
+          const a = meshProjected[triangle.a];
+          const b = meshProjected[triangle.b];
+          const c = meshProjected[triangle.c];
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.lineTo(c.x, c.y);
+          ctx.closePath();
+          ctx.fillStyle = `hsla(${158 + triangle.light * 10},55%,${9 + triangle.light * 19}%,.82)`;
+          ctx.fill();
+          ctx.strokeStyle = `rgba(112,246,194,${.07 + triangle.light * .13})`;
+          ctx.lineWidth = .55;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       if (hazeRef.current > .02) {
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
@@ -418,22 +519,23 @@ export default function DustForge() {
       ctx.globalCompositeOperation = "lighter";
       for (const item of projected) {
         const { particle, sx, sy, size, alpha } = item;
+        const displayAlpha = solidifyRef.current ? alpha * .22 : alpha;
         const hue = particle.heat > .08 ? 27 + particle.heat * 34 : particle.hue;
         const speed = Math.sqrt(particle.vx ** 2 + particle.vy ** 2) * 330;
         if (speed > .7 && size > .75) {
           ctx.beginPath();
-          ctx.strokeStyle = `hsla(${hue},90%,67%,${clamp(alpha * .18, .03, .24)})`;
+          ctx.strokeStyle = `hsla(${hue},90%,67%,${clamp(displayAlpha * .18, .015, .24)})`;
           ctx.lineWidth = Math.max(.35, size * .45);
           ctx.moveTo(sx - particle.vx * 240, sy - particle.vy * 240);
           ctx.lineTo(sx, sy);
           ctx.stroke();
         }
         ctx.beginPath();
-        ctx.fillStyle = `hsla(${hue},${particle.heat > .08 ? 100 : 82}%,${particle.heat > .08 ? 67 : 64}%,${clamp(alpha * .72, .08, .82)})`;
+        ctx.fillStyle = `hsla(${hue},${particle.heat > .08 ? 100 : 82}%,${particle.heat > .08 ? 67 : 64}%,${clamp(displayAlpha * .72, .025, .82)})`;
         ctx.arc(sx, sy, size + particle.heat * 1.7, 0, Math.PI * 2);
         ctx.fill();
         if (size > 1.4) {
-          ctx.fillStyle = `rgba(226,255,246,${clamp(alpha * .26, .04, .28)})`;
+          ctx.fillStyle = `rgba(226,255,246,${clamp(displayAlpha * .26, .012, .28)})`;
           ctx.fillRect(sx - .35, sy - .35, .7, .7);
         }
       }
@@ -532,10 +634,13 @@ export default function DustForge() {
     setBrushPulse(true);
     window.setTimeout(() => setStatus("Synced"), 620);
     window.setTimeout(() => setBrushPulse(false), 360);
+    if (solidifyRef.current) window.setTimeout(() => rebuildMeshRef.current(), 90);
   };
 
   const selected = events.find((event) => event.id === selectedEvent) ?? events[events.length - 1];
   const activeLabel = TOOLS.find((item) => item.id === tool)?.label ?? "Magnet";
+  const meshQuality = meshResolution >= 88 ? "Ultra" : meshResolution >= 56 ? "High" : meshResolution >= 36 ? "Studio" : "Draft";
+  const meshReady = solidify && !meshing && meshStats.faces > 0;
 
   return (
     <main className="app-shell">
@@ -553,6 +658,13 @@ export default function DustForge() {
           <button className="icon-button" aria-label="Undo" disabled={eventIndex === 0} onClick={() => setEventIndex((v) => Math.max(0, v - 1))}>↶</button>
           <button className="icon-button" aria-label="Redo" disabled={eventIndex === events.length} onClick={() => setEventIndex((v) => Math.min(events.length, v + 1))}>↷</button>
           <span className={`sync-state ${status !== "Synced" ? "syncing" : ""}`}><i /> {status}</span>
+          <button
+            className={`mesh-toggle ${solidify ? "active" : ""}`}
+            aria-pressed={solidify}
+            onClick={() => setSolidify((value) => !value)}
+          >
+            <span aria-hidden="true">◇</span> SOLIDIFY
+          </button>
           <button className="share-button">Share <span>⌁</span></button>
         </div>
       </header>
@@ -670,13 +782,58 @@ export default function DustForge() {
             onPointerCancel={endPointer}
           />
           <div className="view-top">
-            <div className="view-pill"><span>●</span> LIVE</div>
+            <div className={`view-pill ${solidify ? "solid" : ""}`}><span>●</span> {solidify ? "SOLID MESH" : "LIVE"}</div>
             <div className="view-stats">
               <span>{fps} FPS</span>
-              <span>{displayedCount.toLocaleString()} GPU POINTS</span>
+              <span>{solidify ? `${meshStats.faces.toLocaleString()} POLYGONS` : `${displayedCount.toLocaleString()} GPU POINTS`}</span>
               <span>{cameraReadout.zoom}% ZOOM</span>
             </div>
           </div>
+          <section className="mesh-panel" aria-label="Solid mesh controls" hidden={!solidify}>
+            <div className="mesh-panel-head">
+              <div>
+                <span>SOLID SURFACE</span>
+                <strong>{meshing ? "Building mesh…" : meshReady ? "Watertight mesh ready" : "Preparing surface…"}</strong>
+              </div>
+              <i className={meshing ? "working" : "ready"} aria-hidden="true" />
+            </div>
+            <label className="mesh-control">
+              <span>Polygon density</span>
+              <b>{meshQuality} · {meshResolution}</b>
+              <input
+                aria-label="Mesh polygon density"
+                type="range"
+                min="24"
+                max="112"
+                step="8"
+                value={meshResolution}
+                onChange={(event) => setMeshResolution(+event.target.value)}
+              />
+            </label>
+            <label className="mesh-control">
+              <span>Smoothing</span>
+              <b>{smoothLevel === 0 ? "Off" : `${smoothLevel} passes`}</b>
+              <input
+                aria-label="Mesh smoothing passes"
+                type="range"
+                min="0"
+                max="8"
+                step="1"
+                value={smoothLevel}
+                onChange={(event) => setSmoothLevel(+event.target.value)}
+              />
+            </label>
+            <div className="mesh-metrics">
+              <span><b>{meshStats.vertices.toLocaleString()}</b> vertices</span>
+              <span><b>{meshStats.faces.toLocaleString()}</b> triangles</span>
+              <span><b>50</b> mm scale</span>
+            </div>
+            <div className="mesh-actions">
+              <button onClick={rebuildSolid} disabled={meshing}>↻ REMESH</button>
+              <button onClick={() => exportMesh("obj")} disabled={!meshReady}>OBJ</button>
+              <button onClick={() => exportMesh("stl")} disabled={!meshReady}>STL</button>
+            </div>
+          </section>
           <div className="active-brush">
             <span className={brushPulse ? "pulse" : ""}>{activeLabel}</span>
             <small>left-drag sculpt</small>

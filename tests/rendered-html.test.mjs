@@ -22,6 +22,10 @@ test("server-renders the DustForge product shell", async () => {
   assert.match(html, /<title>DustForge — Durable particle sculpting<\/title>/i);
   assert.match(html, /DUSTFORGE/);
   assert.match(html, /GPU POINTS/);
+  assert.match(html, /SOLIDIFY/);
+  assert.match(html, /Polygon density/);
+  assert.match(html, />OBJ</);
+  assert.match(html, />STL</);
   assert.match(html, /RIGHT \/ ALT\+LEFT/);
   assert.match(html, /Add 500 particles/);
   assert.match(html, /DURABLE HISTORY/);

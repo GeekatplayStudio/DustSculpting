@@ -7,6 +7,7 @@ Browser
   └─ React client component
       ├─ Canvas 2D renderer and animation loop
       ├─ Particle simulation and brush physics
+      ├─ Watertight surface mesher and OBJ/STL serializers
       ├─ Camera and pointer controller
       └─ In-memory event timeline
 
@@ -46,6 +47,19 @@ hue, temperature, frozen amount, size, and life. A
 
 The renderer uses Canvas 2D. Particle arrays and high-frequency camera/pointer
 values use refs so frame updates do not cause React renders.
+
+## Solid mesh pipeline
+
+`app/mesh.ts` reconstructs a closed surface from the outer portion of the point
+cloud. It samples particle radii over a spherical latitude/longitude topology,
+connects adjacent samples into consistently wound triangles, and caps both
+poles. Every generated edge is shared by exactly two faces.
+
+Optional Laplacian smoothing averages each vertex with its mesh neighbors and
+rescales each pass to preserve the model's mean radius. The same indexed mesh is
+used by the Canvas 2D shaded preview and the OBJ/STL serializers, so exported
+geometry matches the solid preview. The STL and OBJ coordinates use a 50-unit
+output scale.
 
 ## Interaction model
 
@@ -97,7 +111,8 @@ copies Sites metadata and generated migrations into `dist/.openai`.
 
 `tests/rendered-html.test.mjs` imports `dist/server/index.js`, makes an in-memory
 request to the generated worker, and checks the response status, content type,
-metadata, and key product-shell text.
+metadata, and key product-shell text. `tests/mesh.test.ts` verifies closed-edge
+topology, resolution scaling, finite vertices, and complete OBJ/STL face output.
 
 This is a smoke test, not a simulation correctness or browser interaction test.
 Useful future coverage includes deterministic brush-physics unit tests,
