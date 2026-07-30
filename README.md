@@ -32,6 +32,18 @@ Requirements:
 - Node.js 22.13 or newer
 - npm
 
+### One-click local start
+
+- **Windows:** double-click `start.bat`.
+- **macOS:** double-click `start.command`. On first use, macOS may require
+  right-clicking the file and choosing **Open**.
+
+The launcher installs the locked dependencies when necessary, starts DustForge,
+and displays the address for this computer plus addresses for phones or other
+computers on the same Wi-Fi network.
+
+### Command-line start
+
 ```bash
 git clone https://github.com/GeekatplayStudio/DustSculpting.git
 cd DustSculpting
@@ -46,6 +58,7 @@ Open the local URL printed by Vite. For controls and tool shortcuts, see the
 
 | Command | Purpose |
 | --- | --- |
+| `npm run local` | Start locally and print computer/network access addresses |
 | `npm run dev` | Start the vinext/Vite development server |
 | `npm run build` | Create the production build in `dist/` |
 | `npm start` | Run the production build locally |
@@ -76,7 +89,7 @@ support are scaffolded but are not used by the current sculpting experience.
 This project is an experimental prototype. Current limitations include:
 
 - no saved projects or server-side particle persistence
-- no import/export format
+- no saved-project import/load format
 - no collaborative editing
 - no WebGL/GPU compute pipeline; the “GPU POINTS” label is product UI copy
 - the Share and Details controls are visual placeholders
