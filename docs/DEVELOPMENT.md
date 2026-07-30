@@ -23,7 +23,8 @@ npm run dev
 
 For a one-click local server, use `start.bat` on Windows or `start.command` on
 macOS. Both launchers bind to the local network and print the localhost and
-same-network device addresses before starting.
+same-network device addresses before starting. If port 3000 is already in use,
+the launcher automatically advances to the next available port.
 
 The development command starts vinext through Vite and stores Wrangler logs
 inside `.wrangler/`.

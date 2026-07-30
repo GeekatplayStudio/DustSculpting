@@ -20,8 +20,14 @@ function versionAtLeast(current, minimum) {
   return true;
 }
 
-function npmCommand() {
-  return process.platform === "win32" ? "npm.cmd" : "npm";
+function npmProcess(args) {
+  if (process.platform === "win32") {
+    return {
+      command: process.env.ComSpec || "cmd.exe",
+      args: ["/d", "/s", "/c", "npm", ...args],
+    };
+  }
+  return { command: "npm", args };
 }
 
 function dependenciesNeedInstall() {
@@ -102,7 +108,11 @@ async function main() {
 
   if (dependenciesNeedInstall()) {
     console.log("Preparing DustForge for first use. This may take a few minutes...");
-    const install = spawnSync(npmCommand(), ["ci"], { cwd: projectRoot, stdio: "inherit" });
+    const installCommand = npmProcess(["ci"]);
+    const install = spawnSync(installCommand.command, installCommand.args, {
+      cwd: projectRoot,
+      stdio: "inherit",
+    });
     if (install.status !== 0) {
       console.error("Dependency installation failed. Check the messages above and try again.");
       process.exitCode = install.status ?? 1;
@@ -114,11 +124,21 @@ async function main() {
   printAddresses(port);
   if (process.env.DUSTFORGE_DRY_RUN === "1") return;
 
-  const child = spawn(
-    npmCommand(),
-    ["run", "dev", "--", "--hostname", "0.0.0.0", "--port", String(port)],
-    { cwd: projectRoot, stdio: "inherit" },
-  );
+  const startCommand = npmProcess([
+    "run", "dev", "--", "--hostname", "0.0.0.0", "--port", String(port),
+  ]);
+  let child;
+  try {
+    child = spawn(startCommand.command, startCommand.args, {
+      cwd: projectRoot,
+      stdio: "inherit",
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`Could not start DustForge: ${message}`);
+    process.exitCode = 1;
+    return;
+  }
   child.once("error", (error) => {
     console.error(`Could not start DustForge: ${error.message}`);
     process.exitCode = 1;

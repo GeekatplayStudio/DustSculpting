@@ -39,8 +39,9 @@ Requirements:
   right-clicking the file and choosing **Open**.
 
 The launcher installs the locked dependencies when necessary, starts DustForge,
-and displays the address for this computer plus addresses for phones or other
-computers on the same Wi-Fi network.
+selects the first available port starting at 3000, and displays the address for
+this computer plus addresses for phones or other computers on the same Wi-Fi
+network.
 
 ### Command-line start
 
