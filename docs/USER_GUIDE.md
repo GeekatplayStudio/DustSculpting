@@ -41,7 +41,21 @@ to the new target over several frames.
 | `0` | Reset camera |
 
 The viewport buttons also reset the camera, toggle the grid, and zoom in or out.
-The top-right readout reports zoom, yaw, and pitch.
+The camera motion panel adds an **Orbit** slider from -100 to +100. Zero keeps
+the camera still; negative and positive values orbit in opposite directions,
+with distance from zero controlling speed. **Pan X** and **Pan Y** move the
+cluster directly in screen space and remain synchronized with middle-drag or
+Shift + left-drag panning. The top-right readout reports zoom, yaw, and pitch.
+
+## Particle collisions
+
+Enable **Particle Collisions** in the Points section to add impact births.
+Eligible moving particles bounce and emit four smaller particles at their
+collision midpoint. Those children may collide once to create a smaller second
+generation, and the second generation can create a final third generation.
+Each generation fades sooner than its parent. A fixed temporary-particle budget
+and per-particle collision cooldown keep the cascade bounded; collision
+particles do not change the requested base Points count.
 
 ## Particle display and trails
 

@@ -17,11 +17,13 @@ button { color: inherit; }
 [hidden] { display: none !important; }
 
 .app-shell {
-  width: 100vw;
-  height: 100dvh;
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
   min-width: 0;
   min-height: 0;
-  max-height: 100dvh;
+  max-height: none;
   display: grid;
   grid-template-rows: 44px minmax(0, 1fr) 54px;
   overflow: hidden;
@@ -497,6 +499,7 @@ input[type="range"] { accent-color: var(--mint); }
 .point-stepper button { height: 24px; border: 1px solid #23312f; border-radius: 3px; background: #0d1617; color: #73837e; font-size: 7px; cursor: pointer; }
 .point-stepper button:hover { color: var(--mint); border-color: #315445; background: #10201c; }
 .particle-control > input { width: 100%; height: 2px; display: block; }
+.collision-toggle { margin-top: 9px; }
 
 .viewport { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: #040709; }
 .viewport canvas { position: absolute; inset: 0; display: block; touch-action: none; cursor: crosshair; }
@@ -605,6 +608,59 @@ input[type="range"] { accent-color: var(--mint); }
 .view-controls button { width: 26px; height: 25px; border: 0; border-bottom: 1px solid #1d2929; background: transparent; color: #667570; font-size: 12px; cursor: pointer; }
 .view-controls button:last-child { border-bottom: 0; }
 .view-controls button:hover, .view-controls button.active { color: var(--mint); background: #13201e; }
+.camera-motion-panel {
+  position: absolute;
+  z-index: 3;
+  left: 11px;
+  top: 59px;
+  width: 168px;
+  padding: 7px;
+  border: 1px solid #203330;
+  border-radius: 4px;
+  background: rgba(7,14,16,.88);
+  box-shadow: 0 12px 30px rgba(0,0,0,.22);
+  backdrop-filter: blur(10px);
+}
+.camera-motion-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: #6b7d77;
+  font-size: 5.5px;
+  font-weight: 800;
+  letter-spacing: .11em;
+}
+.camera-motion-head b {
+  color: #73c8aa;
+  font: 5.5px var(--font-geist-mono), monospace;
+  letter-spacing: 0;
+}
+.camera-motion-panel label {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 2px 5px;
+  padding-top: 4px;
+  color: #60716c;
+  font-size: 6px;
+}
+.camera-motion-panel label b {
+  color: #91a49d;
+  font: 6px var(--font-geist-mono), monospace;
+}
+.camera-motion-panel input {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 2px;
+}
+.camera-motion-panel small {
+  display: block;
+  margin-top: 6px;
+  color: #455650;
+  font-size: 5.5px;
+  line-height: 1.35;
+}
 .viewport-hint {
   position: absolute;
   bottom: 10px;
@@ -716,6 +772,7 @@ input[type="range"] { accent-color: var(--mint); }
   .tool-button { height: 37px; grid-template-rows: 1fr; }
   .inspector { display: none; }
   .view-stats span:nth-child(2), .camera-readout { display: none; }
+  .camera-motion-panel { display: none; }
   .mesh-panel { right: 41px; width: min(220px, calc(100% - 52px)); }
   .timeline { grid-template-columns: 40px 1fr; padding: 0 6px; }
   .history-actions { display: none; }

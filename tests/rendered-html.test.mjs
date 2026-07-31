@@ -53,6 +53,12 @@ test("server-renders the DustForge product shell", async () => {
   assert.match(html, /Sound force sensitivity/);
   assert.match(html, /3D FORCE/);
   assert.match(html, /RECORD VIDEO/);
+  assert.match(html, /Camera animation and screen pan controls/);
+  assert.match(html, /Automatic camera orbit direction and speed/);
+  assert.match(html, /Camera screen pan horizontal/);
+  assert.match(html, /Camera screen pan vertical/);
+  assert.match(html, /Particle collisions/);
+  assert.match(html, /four fading children per collision/);
   assert.match(html, /Solidification style/);
   assert.match(html, /ORGANIC GOO/);
   assert.match(html, />BURST</);
@@ -72,6 +78,8 @@ test("workspace layout remains contained inside the visible app height", async (
   const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
 
   assert.match(css, /grid-template-rows:\s*44px minmax\(0,\s*1fr\) 54px/);
+  assert.match(css, /\.app-shell\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0/s);
+  assert.match(css, /\.app-shell\s*\{[^}]*height:\s*auto[^}]*max-height:\s*none/s);
   assert.match(css, /\.workspace\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);
   assert.match(css, /\.viewport\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/s);
   assert.match(css, /\.timeline\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);

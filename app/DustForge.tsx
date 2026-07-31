@@ -20,6 +20,7 @@ type SolidStyle = "goo" | "burst";
 type EmitterKind = "attractor" | "repulsor" | "speaker" | "directionalSpeaker";
 type SpeakerForceMode = "push" | "pull" | "wave" | "vortex";
 type GlobalFieldMode = "attractor" | "repulsor" | "spinner" | "galaxy";
+type ParticleGeneration = 0 | 1 | 2 | 3;
 type FieldEmitter = {
   id: number;
   kind: EmitterKind;
@@ -42,6 +43,11 @@ type Particle = {
   forceHue: number; forceMix: number;
   soundHue: number; soundMix: number;
   resonance: number;
+  generation: ParticleGeneration;
+  bornAt: number;
+  lifetime: number;
+  collisionReadyAt: number;
+  spawnedChildren: boolean;
 };
 type Stroke = {
   id: number; tool: Tool; x: number; y: number; radius: number;
@@ -51,6 +57,8 @@ type Camera = { yaw: number; pitch: number; zoom: number; panX: number; panY: nu
 
 const MIN_PARTICLES = 800;
 const MAX_PARTICLES = 10000;
+const MAX_COLLISION_PARTICLES = 1200;
+const COLLISION_CELL_SIZE = .055;
 const DEFAULT_MESH_RESOLUTION = 48;
 const FORCE_HUES: Record<Tool, number> = {
   magnet: 158,
@@ -156,11 +164,59 @@ function makeParticle(origin?: { x: number; y: number; z: number }, spread = 1):
     soundHue: 220,
     soundMix: 0,
     resonance: Math.random(),
+    generation: 0,
+    bornAt: 0,
+    lifetime: Number.POSITIVE_INFINITY,
+    collisionReadyAt: 0,
+    spawnedChildren: false,
   };
 }
 
 function makeParticles(count: number) {
   return Array.from({ length: count }, () => makeParticle());
+}
+
+function makeCollisionParticle(
+  origin: { x: number; y: number; z: number },
+  inheritedVelocity: { x: number; y: number; z: number },
+  generation: Exclude<ParticleGeneration, 0>,
+  now: number,
+  index: number,
+): Particle {
+  const angle = index / 4 * Math.PI * 2 + Math.random() * .32;
+  const vertical = (index % 2 === 0 ? 1 : -1) * (.42 + Math.random() * .28);
+  const outward = .0095 * (1 - generation * .16);
+  const x = origin.x + Math.cos(angle) * .006;
+  const y = origin.y + vertical * .004;
+  const z = origin.z + Math.sin(angle) * .006;
+  const lifetime = generation === 1 ? 1150 : generation === 2 ? 720 : 430;
+  return {
+    x,
+    y,
+    z,
+    previousX: x,
+    previousY: y,
+    previousZ: z,
+    vx: inheritedVelocity.x * .36 + Math.cos(angle) * outward,
+    vy: inheritedVelocity.y * .36 + vertical * outward,
+    vz: inheritedVelocity.z * .36 + Math.sin(angle) * outward,
+    hue: 36 + generation * 24,
+    heat: .72 - generation * .12,
+    frozen: 0,
+    seed: Math.random() * 1000,
+    size: (generation === 1 ? .42 : generation === 2 ? .28 : .18) * (.8 + Math.random() * .4),
+    life: 1,
+    forceHue: 35 + generation * 28,
+    forceMix: 1,
+    soundHue: 35 + generation * 28,
+    soundMix: 0,
+    resonance: Math.random(),
+    generation,
+    bornAt: now,
+    lifetime,
+    collisionReadyAt: now + 105 + generation * 35,
+    spawnedChildren: false,
+  };
 }
 
 function formatTime(seconds: number) {
@@ -236,8 +292,12 @@ export default function DustForge() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const particlesRef = useRef<Particle[]>([]);
+  const collisionParticlesRef = useRef<Particle[]>([]);
   const particleTargetRef = useRef(4600);
   const cameraRef = useRef<Camera>({ yaw: -.38, pitch: -.08, zoom: 1, panX: 0, panY: 0 });
+  const cameraOrbitRef = useRef(0);
+  const collisionsEnabledRef = useRef(true);
+  const collisionBurstCountRef = useRef(0);
   const pointerRef = useRef({
     x: 0, y: 0, lastX: 0, lastY: 0, dx: 0, dy: 0,
     down: false, inside: false, mode: "idle" as PointerMode, applied: false,
@@ -334,6 +394,9 @@ export default function DustForge() {
   const [explosionCount, setExplosionCount] = useState(0);
   const [particleTarget, setParticleTarget] = useState(4600);
   const [displayedCount, setDisplayedCount] = useState(4600);
+  const [collisionParticleCount, setCollisionParticleCount] = useState(0);
+  const [collisionBurstCount, setCollisionBurstCount] = useState(0);
+  const [collisionsEnabled, setCollisionsEnabled] = useState(true);
   const [events, setEvents] = useState<Stroke[]>(INITIAL_EVENTS);
   const [eventIndex, setEventIndex] = useState(INITIAL_EVENTS.length);
   const [selectedEvent, setSelectedEvent] = useState(3);
@@ -342,7 +405,14 @@ export default function DustForge() {
   const [fps, setFps] = useState(60);
   const [status, setStatus] = useState("Synced");
   const [brushPulse, setBrushPulse] = useState(false);
-  const [cameraReadout, setCameraReadout] = useState({ zoom: 100, yaw: -22, pitch: -5 });
+  const [cameraReadout, setCameraReadout] = useState({
+    zoom: 100,
+    yaw: -22,
+    pitch: -5,
+    panX: 0,
+    panY: 0,
+  });
+  const [cameraOrbit, setCameraOrbit] = useState(0);
   const [gridVisible, setGridVisible] = useState(true);
   const [solidify, setSolidify] = useState(false);
   const [solidStyle, setSolidStyle] = useState<SolidStyle>("goo");
@@ -383,6 +453,8 @@ export default function DustForge() {
   useEffect(() => { gridVisibleRef.current = gridVisible; }, [gridVisible]);
   useEffect(() => { solidifyRef.current = solidify; }, [solidify]);
   useEffect(() => { solidStyleRef.current = solidStyle; }, [solidStyle]);
+  useEffect(() => { cameraOrbitRef.current = cameraOrbit; }, [cameraOrbit]);
+  useEffect(() => { collisionsEnabledRef.current = collisionsEnabled; }, [collisionsEnabled]);
   useEffect(() => { eventsRef.current = events; }, [events]);
   useEffect(() => { eventIndexRef.current = eventIndex; }, [eventIndex]);
   useEffect(() => { startedAtRef.current = Date.now(); }, []);
@@ -778,7 +850,7 @@ export default function DustForge() {
 
   const resetCamera = useCallback(() => {
     cameraRef.current = { yaw: -.38, pitch: -.08, zoom: 1, panX: 0, panY: 0 };
-    setCameraReadout({ zoom: 100, yaw: -22, pitch: -5 });
+    setCameraReadout({ zoom: 100, yaw: -22, pitch: -5, panX: 0, panY: 0 });
   }, []);
 
   useEffect(() => {
@@ -820,6 +892,7 @@ export default function DustForge() {
     const trailCanvas = document.createElement("canvas");
     const trailCtx = trailCanvas.getContext("2d");
     particlesRef.current = makeParticles(particleTargetRef.current);
+    collisionParticlesRef.current = [];
 
     let animation = 0;
     let last = performance.now();
@@ -827,6 +900,7 @@ export default function DustForge() {
     let fpsStarted = last;
     let countReportedAt = last;
     let latestSoundLevel = 0;
+    let lastCollisionCheck = last;
 
     const resize = () => {
       const box = wrap.getBoundingClientRect();
@@ -1019,6 +1093,9 @@ export default function DustForge() {
       const w = box.width, h = box.height;
       const dt = Math.min(2, (now - last) / 16.67);
       last = now;
+      if (Math.abs(cameraOrbitRef.current) >= 1 && pointerRef.current.mode !== "orbit") {
+        cameraRef.current.yaw += cameraOrbitRef.current / 100 * .0052 * dt;
+      }
 
       const target = particleTargetRef.current;
       if (particlesRef.current.length < target) {
@@ -1027,6 +1104,11 @@ export default function DustForge() {
       } else if (particlesRef.current.length > target) {
         particlesRef.current.length = Math.max(target, particlesRef.current.length - 90);
       }
+      collisionParticlesRef.current = collisionParticlesRef.current.filter((particle) => {
+        const remaining = 1 - (now - particle.bornAt) / particle.lifetime;
+        particle.life = clamp(remaining, 0, 1);
+        return remaining > 0;
+      });
       let activeSpectrum: Uint8Array | null = null;
       const analyser = audioAnalyserRef.current;
       const audio = audioElementRef.current;
@@ -1075,7 +1157,8 @@ export default function DustForge() {
         speedAmount: number;
         hue: number;
       }[] = [];
-      const particles = particlesRef.current;
+      const baseParticles = particlesRef.current;
+      const particles = [...baseParticles, ...collisionParticlesRef.current];
       const globalModes = globalFieldModesRef.current;
       const globalFieldActive = globalModes.length > 0;
       const globalAttractorActive = globalModes.includes("attractor");
@@ -1084,11 +1167,11 @@ export default function DustForge() {
       const globalGalaxyActive = globalModes.includes("galaxy");
       const clusterWorldRadius = .3 + clusterRadiusRef.current * 1.35;
       const clusterCount = globalFieldActive
-        ? particles.reduce((count, particle) => (
+        ? baseParticles.reduce((count, particle) => (
             Math.hypot(particle.x, particle.y, particle.z) <= clusterWorldRadius ? count + 1 : count
           ), 0)
         : 0;
-      const criticalCount = Math.max(48, Math.round(particles.length * criticalMassRef.current));
+      const criticalCount = Math.max(48, Math.round(baseParticles.length * criticalMassRef.current));
       const canReachCriticalMass = globalAttractorActive || globalSpinnerActive || globalGalaxyActive;
       if (
         criticalMassEnabledRef.current
@@ -1429,6 +1512,123 @@ export default function DustForge() {
           speedAmount,
           hue,
         });
+      }
+
+      if (
+        collisionsEnabledRef.current
+        && now - lastCollisionCheck >= 42
+        && collisionParticlesRef.current.length < MAX_COLLISION_PARTICLES
+      ) {
+        const collisionGrid = new Map<string, Particle[]>();
+        const newborns: Particle[] = [];
+        let burstsThisCheck = 0;
+        const maxBurstsThisCheck = 12;
+        for (const particle of particles) {
+          const cellX = Math.floor(particle.x / COLLISION_CELL_SIZE);
+          const cellY = Math.floor(particle.y / COLLISION_CELL_SIZE);
+          const cellZ = Math.floor(particle.z / COLLISION_CELL_SIZE);
+          let collisionPartner: Particle | null = null;
+          if (particle.collisionReadyAt <= now) {
+            for (let offsetX = -1; offsetX <= 1 && !collisionPartner; offsetX++) {
+              for (let offsetY = -1; offsetY <= 1 && !collisionPartner; offsetY++) {
+                for (let offsetZ = -1; offsetZ <= 1 && !collisionPartner; offsetZ++) {
+                  const neighbors = collisionGrid.get(
+                    `${cellX + offsetX}:${cellY + offsetY}:${cellZ + offsetZ}`,
+                  );
+                  if (!neighbors) continue;
+                  for (const other of neighbors) {
+                    if (other.collisionReadyAt > now) continue;
+                    const deltaX = particle.x - other.x;
+                    const deltaY = particle.y - other.y;
+                    const deltaZ = particle.z - other.z;
+                    const distanceSquared = deltaX ** 2 + deltaY ** 2 + deltaZ ** 2;
+                    const particleRadius = particle.generation === 0
+                      ? .014 + particle.size * .004
+                      : .011 * .72 ** (particle.generation - 1);
+                    const otherRadius = other.generation === 0
+                      ? .014 + other.size * .004
+                      : .011 * .72 ** (other.generation - 1);
+                    const collisionDistance = particleRadius + otherRadius;
+                    if (distanceSquared <= .000001 || distanceSquared > collisionDistance ** 2) {
+                      continue;
+                    }
+                    const distance = Math.sqrt(distanceSquared);
+                    const normalX = deltaX / distance;
+                    const normalY = deltaY / distance;
+                    const normalZ = deltaZ / distance;
+                    const relativeNormalSpeed = (particle.vx - other.vx) * normalX
+                      + (particle.vy - other.vy) * normalY
+                      + (particle.vz - other.vz) * normalZ;
+                    if (relativeNormalSpeed >= -.0032) continue;
+                    collisionPartner = other;
+
+                    const bounceImpulse = -relativeNormalSpeed * .68;
+                    particle.vx += normalX * bounceImpulse;
+                    particle.vy += normalY * bounceImpulse;
+                    particle.vz += normalZ * bounceImpulse;
+                    other.vx -= normalX * bounceImpulse;
+                    other.vy -= normalY * bounceImpulse;
+                    other.vz -= normalZ * bounceImpulse;
+                    particle.collisionReadyAt = now + (particle.generation === 0 ? 620 : 230);
+                    other.collisionReadyAt = now + (other.generation === 0 ? 620 : 230);
+
+                    const nextGeneration = Math.max(
+                      particle.generation,
+                      other.generation,
+                    ) + 1 as ParticleGeneration;
+                    const hasUnusedTransient = (
+                      particle.generation > 0 && !particle.spawnedChildren
+                    ) || (
+                      other.generation > 0 && !other.spawnedChildren
+                    );
+                    const canSpawn = nextGeneration <= 3
+                      && (
+                        particle.generation === 0 && other.generation === 0
+                        || hasUnusedTransient
+                      )
+                      && burstsThisCheck < maxBurstsThisCheck
+                      && collisionParticlesRef.current.length + newborns.length + 4
+                        <= MAX_COLLISION_PARTICLES;
+                    if (canSpawn) {
+                      const origin = {
+                        x: (particle.x + other.x) * .5,
+                        y: (particle.y + other.y) * .5,
+                        z: (particle.z + other.z) * .5,
+                      };
+                      const inheritedVelocity = {
+                        x: (particle.vx + other.vx) * .5,
+                        y: (particle.vy + other.vy) * .5,
+                        z: (particle.vz + other.vz) * .5,
+                      };
+                      for (let child = 0; child < 4; child++) {
+                        newborns.push(makeCollisionParticle(
+                          origin,
+                          inheritedVelocity,
+                          nextGeneration as Exclude<ParticleGeneration, 0>,
+                          now,
+                          child,
+                        ));
+                      }
+                      if (particle.generation > 0) particle.spawnedChildren = true;
+                      if (other.generation > 0) other.spawnedChildren = true;
+                      burstsThisCheck++;
+                    }
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          const ownCellKey = `${cellX}:${cellY}:${cellZ}`;
+          const ownCell = collisionGrid.get(ownCellKey);
+          if (ownCell) ownCell.push(particle);
+          else collisionGrid.set(ownCellKey, [particle]);
+        }
+        if (newborns.length > 0) {
+          collisionParticlesRef.current.push(...newborns);
+          collisionBurstCountRef.current += burstsThisCheck;
+        }
+        lastCollisionCheck = now;
       }
       projected.sort((a, b) => b.z - a.z);
 
@@ -1863,7 +2063,19 @@ export default function DustForge() {
       }
       if (now - countReportedAt > 500) {
         setDisplayedCount(particlesRef.current.length);
+        setCollisionParticleCount(collisionParticlesRef.current.length);
+        setCollisionBurstCount(collisionBurstCountRef.current);
         setSoundLevel(latestSoundLevel);
+        if (Math.abs(cameraOrbitRef.current) >= 1) {
+          const camera = cameraRef.current;
+          setCameraReadout({
+            zoom: Math.round(camera.zoom * 100),
+            yaw: Math.round(camera.yaw * 180 / Math.PI),
+            pitch: Math.round(camera.pitch * 180 / Math.PI),
+            panX: Math.round(camera.panX),
+            panY: Math.round(camera.panY),
+          });
+        }
         countReportedAt = now;
       }
       animation = requestAnimationFrame(draw);
@@ -1895,6 +2107,8 @@ export default function DustForge() {
       zoom: Math.round(camera.zoom * 100),
       yaw: Math.round(camera.yaw * 180 / Math.PI),
       pitch: Math.round(camera.pitch * 180 / Math.PI),
+      panX: Math.round(camera.panX),
+      panY: Math.round(camera.panY),
     });
   };
 
@@ -2500,7 +2714,13 @@ export default function DustForge() {
             <small className="media-message">{mediaMessage}</small>
           </div>
           <div className="rail-section particle-control">
-            <div className="rail-head"><span>POINTS</span><b>{displayedCount.toLocaleString()}</b></div>
+            <div className="rail-head">
+              <span>POINTS</span>
+              <b>
+                {displayedCount.toLocaleString()}
+                {collisionParticleCount > 0 ? ` + ${collisionParticleCount}` : ""}
+              </b>
+            </div>
             <div className="point-stepper">
               <button aria-label="Remove 500 particles" onClick={() => setPointTarget(particleTarget - 500)}>−500</button>
               <button aria-label="Add 500 particles" onClick={() => setPointTarget(particleTarget + 500)}>+500</button>
@@ -2514,6 +2734,26 @@ export default function DustForge() {
               value={particleTarget}
               onChange={(e) => setPointTarget(+e.target.value)}
             />
+            <button
+              type="button"
+              className={`rail-toggle collision-toggle ${collisionsEnabled ? "active" : ""}`}
+              aria-pressed={collisionsEnabled}
+              onClick={() => {
+                setCollisionsEnabled((enabled) => {
+                  if (enabled) {
+                    collisionParticlesRef.current = [];
+                    setCollisionParticleCount(0);
+                  }
+                  return !enabled;
+                });
+              }}
+            >
+              <span>Particle collisions</span>
+              <b>{collisionsEnabled ? "3 GEN" : "OFF"}</b>
+            </button>
+            <small className="emitter-help">
+              Impact births: {collisionBurstCount.toLocaleString()} · four fading children per collision
+            </small>
           </div>
         </aside>
 
@@ -2682,6 +2922,7 @@ export default function DustForge() {
               )}
               {!fieldMarkersVisible && <span>MARKERS HIDDEN</span>}
               {audioPlaying && audioReactive && <span>{soundLevel}% SOUND</span>}
+              {collisionParticleCount > 0 && <span>+{collisionParticleCount} COLLISION SPARKS</span>}
               <span>{cameraReadout.zoom}% ZOOM</span>
             </div>
           </div>
@@ -2840,6 +3081,52 @@ export default function DustForge() {
               updateCameraReadout();
             }}>−</button>
           </div>
+          <section className="camera-motion-panel" aria-label="Camera animation and screen pan controls">
+            <div className="camera-motion-head">
+              <span>CAMERA MOTION</span>
+              <b>{cameraOrbit === 0 ? "STILL" : cameraOrbit > 0 ? "ORBIT +" : "ORBIT −"}</b>
+            </div>
+            <label>
+              <span>Orbit</span><b>{cameraOrbit}</b>
+              <input
+                aria-label="Automatic camera orbit direction and speed"
+                type="range"
+                min="-100"
+                max="100"
+                value={cameraOrbit}
+                onChange={(event) => setCameraOrbit(+event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Pan X</span><b>{cameraReadout.panX}</b>
+              <input
+                aria-label="Camera screen pan horizontal"
+                type="range"
+                min="-400"
+                max="400"
+                value={cameraReadout.panX}
+                onChange={(event) => {
+                  cameraRef.current.panX = +event.target.value;
+                  updateCameraReadout();
+                }}
+              />
+            </label>
+            <label>
+              <span>Pan Y</span><b>{cameraReadout.panY}</b>
+              <input
+                aria-label="Camera screen pan vertical"
+                type="range"
+                min="-300"
+                max="300"
+                value={cameraReadout.panY}
+                onChange={(event) => {
+                  cameraRef.current.panY = +event.target.value;
+                  updateCameraReadout();
+                }}
+              />
+            </label>
+            <small>0 orbit = still · middle-drag or Shift+left also pans</small>
+          </section>
           <div className="viewport-hint">
             <span><b>LEFT</b> {emitterTool ? "place / drag effector" : "sculpt / drag effector"}</span>
             <span><b>RIGHT</b> marker remove / elsewhere orbit</span>

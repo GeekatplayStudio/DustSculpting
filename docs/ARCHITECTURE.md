@@ -45,13 +45,18 @@ frequency resonance. A
 4. Sorts projected points by depth.
 5. Applies persistent local effectors, combined global fields, audio waves,
    critical-mass bursts, and capped softened gravity.
-6. Draws atmosphere, grid, glow, particles, wavelength trails, fog, and brush
+6. Uses a throttled spatial hash to resolve nearby moving-particle impacts and
+   emit at most three generations of short-lived collision particles.
+7. Draws atmosphere, grid, glow, particles, wavelength trails, fog, and brush
    feedback.
-7. Periodically reports FPS, particle count, sound level, and cluster load to
+8. Periodically reports FPS, base and collision particle counts, sound level,
+   camera motion, and cluster load to
    React state.
 
 The renderer uses Canvas 2D. Particle arrays and high-frequency camera/pointer
 values use refs so frame updates do not cause React renders.
+Automatic orbit applies a signed yaw delta in the animation loop; direct Pan X
+and Pan Y controls update the same camera state used by pointer panning.
 
 ## Solid mesh pipeline
 

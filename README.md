@@ -16,7 +16,10 @@ storage.
 - 13 particle tools: Magnet, Repel, Pinch, Vortex, Noise, Wind, Air Hose,
   Gravity, Heat, Freeze, Tint, Grow, and Vapor
 - Adjustable brush radius, force, depth haze, and particle count
-- Orbit, pan, zoom, grid, and camera-reset controls
+- Signed automatic camera orbit, screen pan sliders, drag pan, zoom, grid, and
+  camera-reset controls
+- Three-generation particle collisions that emit four progressively smaller,
+  faster-fading particles at each eligible impact
 - Persistent movable 3D gravity, repulsion, speaker, and directional sound
   effectors with precise X/Y/Z positioning and per-speaker area, power,
   frequency, and push/pull/wave/vortex response
