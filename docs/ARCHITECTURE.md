@@ -28,6 +28,13 @@ Optional data path
 host information before constructing absolute Open Graph image URLs.
 `app/page.tsx` renders the `DustForge` client component.
 
+The application frame is sized from the `html`/`body` layout containing block,
+not dynamic viewport units or a fixed-position visual viewport. The body and
+app shell are absolutely pinned to that frame, and mount/page-show handling
+clears restored document scroll offsets. This keeps the header and timeline at
+the physical top and bottom even when browser zoom or a changed visual viewport
+reports a shorter height.
+
 `app/chatgpt-auth.ts` contains optional helpers for OpenAI Sites environments
 that inject Sign in with ChatGPT identity headers. The current page does not
 require authentication.

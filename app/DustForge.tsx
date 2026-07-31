@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   buildParticleBurstMesh,
   buildSolidMesh,
@@ -423,6 +423,28 @@ export default function DustForge() {
   const [burstStrutThickness, setBurstStrutThickness] = useState(100);
   const [meshStats, setMeshStats] = useState({ vertices: 0, faces: 0 });
   const [meshing, setMeshing] = useState(false);
+
+  useLayoutEffect(() => {
+    const previousScrollRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    const lockPageOrigin = () => {
+      document.documentElement.scrollTop = 0;
+      document.documentElement.scrollLeft = 0;
+      document.body.scrollTop = 0;
+      document.body.scrollLeft = 0;
+      window.scrollTo(0, 0);
+    };
+    lockPageOrigin();
+    const firstFrame = window.requestAnimationFrame(lockPageOrigin);
+    window.addEventListener("pageshow", lockPageOrigin);
+    window.addEventListener("resize", lockPageOrigin);
+    return () => {
+      window.cancelAnimationFrame(firstFrame);
+      window.removeEventListener("pageshow", lockPageOrigin);
+      window.removeEventListener("resize", lockPageOrigin);
+      window.history.scrollRestoration = previousScrollRestoration;
+    };
+  }, []);
 
   useEffect(() => { toolRef.current = tool; }, [tool]);
   useEffect(() => { radiusRef.current = radius; }, [radius]);

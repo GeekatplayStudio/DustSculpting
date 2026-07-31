@@ -76,12 +76,19 @@ test("server-renders the DustForge product shell", async () => {
 
 test("workspace layout remains contained inside the visible app height", async () => {
   const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+  const source = await readFile(new URL("../app/DustForge.tsx", import.meta.url), "utf8");
 
   assert.match(css, /grid-template-rows:\s*44px minmax\(0,\s*1fr\) 54px/);
-  assert.match(css, /\.app-shell\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0/s);
-  assert.match(css, /\.app-shell\s*\{[^}]*height:\s*auto[^}]*max-height:\s*none/s);
+  assert.match(css, /html\s*\{[^}]*position:\s*relative[^}]*overflow:\s*hidden/s);
+  assert.match(css, /body\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0[^}]*overflow:\s*hidden/s);
+  assert.match(css, /\.app-shell\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0/s);
+  assert.match(css, /\.app-shell\s*\{[^}]*height:\s*100%[^}]*max-height:\s*100%/s);
   assert.match(css, /\.workspace\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);
   assert.match(css, /\.viewport\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/s);
   assert.match(css, /\.timeline\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);
+  assert.match(source, /window\.history\.scrollRestoration = "manual"/);
+  assert.match(source, /window\.scrollTo\(0,\s*0\)/);
+  assert.doesNotMatch(css, /\.app-shell\s*\{[^}]*position:\s*fixed/s);
+  assert.doesNotMatch(css, /100dvh/);
   assert.doesNotMatch(css, /\.app-shell\s*\{[^}]*min-height:\s*(?:560|640)px/s);
 });
