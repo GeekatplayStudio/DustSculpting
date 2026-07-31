@@ -80,12 +80,16 @@ test("workspace layout remains contained inside the visible app height", async (
 
   assert.match(css, /grid-template-rows:\s*44px minmax\(0,\s*1fr\) 54px/);
   assert.match(css, /html\s*\{[^}]*position:\s*relative[^}]*overflow:\s*hidden/s);
+  assert.match(css, /html\s*\{[^}]*min-height:\s*100vh/s);
   assert.match(css, /body\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0[^}]*overflow:\s*hidden/s);
+  assert.match(css, /body\s*\{[^}]*min-height:\s*100vh/s);
   assert.match(css, /\.app-shell\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0/s);
-  assert.match(css, /\.app-shell\s*\{[^}]*height:\s*100%[^}]*max-height:\s*100%/s);
+  assert.match(css, /\.app-shell\s*\{[^}]*height:\s*100%[^}]*min-height:\s*100vh[^}]*max-height:\s*none[^}]*overflow:\s*clip/s);
   assert.match(css, /\.workspace\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);
   assert.match(css, /\.viewport\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/s);
   assert.match(css, /\.timeline\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);
+  assert.match(css, /\.music-upload\s*\{[^}]*position:\s*relative[^}]*overflow:\s*hidden/s);
+  assert.match(css, /\.music-upload input\s*\{[^}]*position:\s*absolute[^}]*inset:\s*0[^}]*width:\s*100%[^}]*height:\s*100%/s);
   assert.match(source, /window\.history\.scrollRestoration = "manual"/);
   assert.match(source, /window\.scrollTo\(0,\s*0\)/);
   assert.doesNotMatch(css, /\.app-shell\s*\{[^}]*position:\s*fixed/s);

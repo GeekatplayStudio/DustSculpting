@@ -14,7 +14,7 @@ html {
   position: relative;
   width: 100%;
   height: 100%;
-  min-height: 0;
+  min-height: 100vh;
   margin: 0;
   overflow: hidden;
   background: #040709;
@@ -24,7 +24,7 @@ body {
   inset: 0;
   width: auto;
   height: auto;
-  min-height: 0;
+  min-height: 100vh;
   margin: 0;
   overflow: hidden;
   overscroll-behavior: none;
@@ -42,12 +42,12 @@ button { color: inherit; }
   width: 100%;
   height: 100%;
   min-width: 0;
-  min-height: 0;
+  min-height: 100vh;
   max-width: 100%;
-  max-height: 100%;
+  max-height: none;
   display: grid;
   grid-template-rows: 44px minmax(0, 1fr) 54px;
-  overflow: hidden;
+  overflow: clip;
   background: #040709;
   letter-spacing: .01em;
 }
@@ -427,6 +427,7 @@ input[type="range"] { accent-color: var(--mint); }
   background: linear-gradient(145deg, rgba(91,44,112,.18), rgba(12,24,34,.08));
 }
 .music-upload {
+  position: relative;
   min-width: 0;
   height: 27px;
   display: grid;
@@ -440,10 +441,19 @@ input[type="range"] { accent-color: var(--mint); }
   color: #84bfa7;
   font-size: 6px;
   cursor: pointer;
+  overflow: hidden;
 }
 .music-upload:hover { border-color: #4c7968; background: #0f1d1a; }
 .music-upload.disabled { opacity: .35; cursor: default; }
-.music-upload input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.music-upload input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.music-upload.disabled input { cursor: default; }
 .music-upload b {
   min-width: 0;
   overflow: hidden;
