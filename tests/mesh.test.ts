@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildSolidMesh, meshToObj, meshToStl, type Point3D } from "../app/mesh";
+import {
+  buildParticleBurstMesh,
+  buildSolidMesh,
+  meshToObj,
+  meshToStl,
+  type Point3D,
+} from "../app/mesh";
 
 function spherePoints(count: number): Point3D[] {
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
@@ -78,4 +84,43 @@ test("OBJ and STL exports include every generated face", () => {
   assert.equal(stl.split("\n").filter((line) => line.trimStart().startsWith("facet normal")).length, mesh.faces.length);
   assert.match(stl, /^solid DustForge_Solid/);
   assert.match(stl, /endsolid DustForge_Solid\s*$/);
+});
+
+test("particle burst creates a closed ball and strut structure for every particle", () => {
+  const points = spherePoints(180);
+  const mesh = buildParticleBurstMesh(points, 48, 1, 1);
+
+  assert.ok(mesh.vertices.length > points.length * 20);
+  assert.ok(mesh.faces.length > points.length * 30);
+  assert.ok(mesh.preview);
+  assert.ok((mesh.preview?.faces.length ?? 0) <= mesh.faces.length);
+  assert.ok(mesh.vertices.every((vertex) =>
+    Number.isFinite(vertex.x) && Number.isFinite(vertex.y) && Number.isFinite(vertex.z)
+  ));
+
+  const edgeCounts = edgeUseCounts(mesh.faces);
+  assert.ok(edgeCounts.size > 0);
+  assert.ok(
+    [...edgeCounts.values()].every((uses) => uses === 2),
+    "every ball, hub, and tapered connector should remain a closed printable shell",
+  );
+  assert.ok(
+    [...edgeUseCounts(mesh.preview?.faces ?? []).values()].every((uses) => uses === 2),
+    "the reduced live preview should also contain only closed shells",
+  );
+});
+
+test("goo character adds organic shape without opening the surface", () => {
+  const points = spherePoints(900);
+  const calm = buildSolidMesh(points, 48, 3, 0);
+  const goo = buildSolidMesh(points, 48, 3, 1.2);
+  const calmRadii = calm.vertices.map((vertex) => Math.hypot(vertex.x, vertex.y, vertex.z));
+  const gooRadii = goo.vertices.map((vertex) => Math.hypot(vertex.x, vertex.y, vertex.z));
+  const totalDifference = gooRadii.reduce(
+    (total, radius, index) => total + Math.abs(radius - calmRadii[index]),
+    0,
+  );
+
+  assert.ok(totalDifference > goo.vertices.length * .005);
+  assert.ok([...edgeUseCounts(goo.faces).values()].every((uses) => uses === 2));
 });

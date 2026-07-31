@@ -68,7 +68,20 @@ existing visible marker to select it, then drag without releasing to move it on
 the current camera-facing plane. The Placed Effectors list is useful when
 markers overlap. Once selected, the X, Y, and Z controls set its exact
 world-space position. Moving a Cannon automatically updates its direction
-toward the center.
+toward the center. Every selected effector also has its own **Effect Area** and
+**Individual Power** controls.
+
+Selected Speakers and Cannons additionally expose independent frequency and
+force behavior:
+
+- **Push** continuously drives particles outward, or forward through a Cannon.
+- **Pull** draws particles toward a Speaker, or back toward a Cannon.
+- **Wave** alternates push and pull with the chosen sound wavelength.
+- **Vortex** emphasizes orbital motion around a Speaker or rotational motion
+  inside a Cannon beam.
+
+These values belong to each placed object, so one Speaker can pull while
+another pushes with a different area, power, and frequency.
 
 Right-click a visible marker to remove it. You can also right-click its Placed
 Effectors entry or use **Remove Selected**. Hiding field markers leaves all
@@ -92,32 +105,66 @@ Explosion Power controls its impulse.
 
 Load an audio file, press Play, and enable 3D Force to drive particle color,
 vibration, and sound fields from the frequency spectrum. Sensitivity changes
-the global audio response; Speaker Gain controls placed speakers and cannons.
-Low frequencies are mapped toward red and high frequencies toward blue.
+the global audio response; Master Speaker Gain is a final safety multiplier
+over the independent settings of all placed speakers and cannons. Low
+frequencies are mapped toward red and high frequencies toward blue.
 
 **Record Video** captures the canvas to WebM. Hide field markers first when you
 want only the sculpture, particles, trails, and active forces in the recording.
 
 ## Solidify and export
 
-Select **Solidify** in the header to wrap the current particle sculpture in a
-closed triangular surface. The viewport switches to a shaded polygon preview
-while keeping the original points visible as a light overlay.
+Select **Solidify** in the header and choose one of two printable styles. The
+viewport switches to a shaded polygon preview while keeping the original points
+visible as a light overlay.
 
-- **Polygon density** controls the number of generated vertices and triangles.
+### Goo
+
+Goo wraps the sculpture in one closed organic shell.
+
+- **Surface Density** controls the number of generated vertices and triangles.
   Draft and Studio are best while iterating; High and Ultra create denser export
   geometry.
-- **Smoothing** applies up to eight volume-preserving passes. Higher values
-  remove faceting and produce a rounder surface.
+- **Goo Character** introduces broad lobes, localized bulges, and a subtle lower
+  bulb while retaining the particle silhouette.
+- **Surface Relaxation** applies up to eight feature-preserving passes. It
+  rounds connections without completely erasing the organic character.
+
+Goo uses an even cube-sphere topology without pinched poles. It remains a
+star-shaped surface, so deep undercuts, internal cavities, or disconnected
+particle islands are blended into the nearest outer shell.
+
+### Particle Burst
+
+Particle Burst turns every exported particle into a closed faceted ball,
+connects it to a larger center hub with a closed tapered strut, and overlaps the
+strut ends with both the hub and ball. This creates the requested radial
+explosion structure while avoiding unsupported hairline connectors.
+
+- **Primitive Detail** controls strut sides and, when the particle count permits,
+  additional ball subdivision.
+- **Particle Ball Size** controls node diameter. The default is approximately
+  4.5 mm at the 50 mm model scale.
+- **Connector Thickness** controls the minimum strut diameter. The default is
+  approximately 2.1 mm and can be increased for brittle resin, large prints, or
+  rough handling.
+
+Dense Burst exports include every particle. The viewport uses a representative
+subset of the closed ball-and-strut geometry to keep orbiting responsive; this
+does not reduce the OBJ or STL.
+
+The balls, struts, and hub are individually closed and intentionally overlap.
+Most slicers merge these volumes during slicing. For workflows that require one
+boolean-unioned shell, run the exported model through the slicer's union/repair
+operation before printing.
+
 - **Remesh** captures the latest particle positions. A completed sculpting
   stroke also remeshes automatically while Solidify is active.
 - **OBJ** exports indexed vertices and triangular faces.
 - **STL** exports a watertight ASCII triangle mesh suitable for slicers and CAD
   tools.
 
-Exports use a 50 mm model scale. Solidify creates a closed, star-shaped surface,
-so very deep undercuts or disconnected particle islands may be blended into the
-nearest outer surface.
+Exports use a 50 mm model scale.
 
 ## Edit history
 

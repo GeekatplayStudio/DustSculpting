@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 async function render() {
@@ -33,11 +34,12 @@ test("server-renders the DustForge product shell", async () => {
   assert.match(html, /marker remove/);
   assert.match(html, /3D emitter placement depth/);
   assert.match(html, /3D speaker frequency/);
+  assert.match(html, /Each speaker has its own area, power, frequency/);
   assert.match(html, /Cannon/);
   assert.match(html, /Show field markers/);
   assert.match(html, /Gravity effector gain/);
   assert.match(html, /Repulsion effector gain/);
-  assert.match(html, /Speaker effector gain/);
+  assert.match(html, /Master speaker effector gain/);
   assert.match(html, /Field center softening/);
   assert.match(html, /CLEAR ALL EMITTERS/);
   assert.match(html, /Combined global center effectors/);
@@ -51,7 +53,11 @@ test("server-renders the DustForge product shell", async () => {
   assert.match(html, /Sound force sensitivity/);
   assert.match(html, /3D FORCE/);
   assert.match(html, /RECORD VIDEO/);
-  assert.match(html, /Polygon density/);
+  assert.match(html, /Solidification style/);
+  assert.match(html, /ORGANIC GOO/);
+  assert.match(html, />BURST</);
+  assert.match(html, /Surface density/);
+  assert.match(html, /Organic goo character/);
   assert.match(html, />OBJ</);
   assert.match(html, />STL</);
   assert.match(html, /elsewhere orbit/);
@@ -60,4 +66,14 @@ test("server-renders the DustForge product shell", async () => {
   assert.match(html, /SculptureWorkflow/);
   assert.match(html, /og\.png/);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape/i);
+});
+
+test("workspace layout remains contained inside the visible app height", async () => {
+  const css = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+
+  assert.match(css, /grid-template-rows:\s*44px minmax\(0,\s*1fr\) 54px/);
+  assert.match(css, /\.workspace\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);
+  assert.match(css, /\.viewport\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/s);
+  assert.match(css, /\.timeline\s*\{[^}]*height:\s*100%[^}]*overflow:\s*hidden/s);
+  assert.doesNotMatch(css, /\.app-shell\s*\{[^}]*min-height:\s*(?:560|640)px/s);
 });

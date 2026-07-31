@@ -1,7 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { buildSolidMesh, meshToObj, meshToStl, type SolidMesh } from "./mesh";
+import {
+  buildParticleBurstMesh,
+  buildSolidMesh,
+  meshToObj,
+  meshToStl,
+  type SolidMesh,
+} from "./mesh";
 
 type Tool =
   | "magnet" | "push" | "pinch" | "vortex" | "turbulence" | "wind" | "hose"
@@ -10,7 +16,9 @@ type PointerMode = "idle" | "sculpt" | "orbit" | "pan" | "moveEmitter";
 type FlowMode = "constant" | "pulse" | "turbulent";
 type ColorMode = "material" | "velocity" | "force";
 type RenderMode = "points" | "glow" | "vectors";
+type SolidStyle = "goo" | "burst";
 type EmitterKind = "attractor" | "repulsor" | "speaker" | "directionalSpeaker";
+type SpeakerForceMode = "push" | "pull" | "wave" | "vortex";
 type GlobalFieldMode = "attractor" | "repulsor" | "spinner" | "galaxy";
 type FieldEmitter = {
   id: number;
@@ -21,6 +29,7 @@ type FieldEmitter = {
   radius: number;
   strength: number;
   frequency: number;
+  speakerMode: SpeakerForceMode;
   directionX: number;
   directionY: number;
   directionZ: number;
@@ -85,6 +94,12 @@ const EMITTER_HUES: Record<EmitterKind, number> = {
   speaker: 276,
   directionalSpeaker: 202,
 };
+const SPEAKER_FORCE_MODES: { id: SpeakerForceMode; label: string }[] = [
+  { id: "push", label: "Push" },
+  { id: "pull", label: "Pull" },
+  { id: "wave", label: "Wave" },
+  { id: "vortex", label: "Vortex" },
+];
 const GLOBAL_FIELD_OPTIONS: { id: GlobalFieldMode; label: string }[] = [
   { id: "attractor", label: "Attract" },
   { id: "repulsor", label: "Repel" },
@@ -273,6 +288,7 @@ export default function DustForge() {
   const hoseDirectionRef = useRef({ x: 1, y: 0 });
   const gridVisibleRef = useRef(true);
   const solidifyRef = useRef(false);
+  const solidStyleRef = useRef<SolidStyle>("goo");
   const meshRef = useRef<SolidMesh | null>(null);
   const rebuildMeshRef = useRef<() => void>(() => {});
   const meshRequestRef = useRef(0);
@@ -329,8 +345,12 @@ export default function DustForge() {
   const [cameraReadout, setCameraReadout] = useState({ zoom: 100, yaw: -22, pitch: -5 });
   const [gridVisible, setGridVisible] = useState(true);
   const [solidify, setSolidify] = useState(false);
+  const [solidStyle, setSolidStyle] = useState<SolidStyle>("goo");
   const [meshResolution, setMeshResolution] = useState(DEFAULT_MESH_RESOLUTION);
   const [smoothLevel, setSmoothLevel] = useState(3);
+  const [gooCharacter, setGooCharacter] = useState(72);
+  const [burstNodeSize, setBurstNodeSize] = useState(100);
+  const [burstStrutThickness, setBurstStrutThickness] = useState(100);
   const [meshStats, setMeshStats] = useState({ vertices: 0, faces: 0 });
   const [meshing, setMeshing] = useState(false);
 
@@ -362,6 +382,7 @@ export default function DustForge() {
   useEffect(() => { explosionStrengthRef.current = explosionStrength / 100; }, [explosionStrength]);
   useEffect(() => { gridVisibleRef.current = gridVisible; }, [gridVisible]);
   useEffect(() => { solidifyRef.current = solidify; }, [solidify]);
+  useEffect(() => { solidStyleRef.current = solidStyle; }, [solidStyle]);
   useEffect(() => { eventsRef.current = events; }, [events]);
   useEffect(() => { eventIndexRef.current = eventIndex; }, [eventIndex]);
   useEffect(() => { startedAtRef.current = Date.now(); }, []);
@@ -488,6 +509,16 @@ export default function DustForge() {
     updateFieldEmitterPosition(selectedId, position);
   }, [updateFieldEmitterPosition]);
 
+  const updateSelectedEmitterSettings = useCallback((
+    settings: Partial<Pick<FieldEmitter, "radius" | "strength" | "frequency" | "speakerMode">>,
+  ) => {
+    const selectedId = selectedEmitterIdRef.current;
+    if (selectedId === null) return;
+    replaceFieldEmitters(fieldEmittersRef.current.map((emitter) => (
+      emitter.id === selectedId ? { ...emitter, ...settings } : emitter
+    )));
+  }, [replaceFieldEmitters]);
+
   const placeFieldEmitter = useCallback((
     kind: EmitterKind,
     screenX: number,
@@ -511,13 +542,17 @@ export default function DustForge() {
           z: -position.z / towardCenterLength,
         }
       : { x: 0, y: 0, z: 1 };
+    const isSpeaker = kind === "speaker" || kind === "directionalSpeaker";
     const emitter: FieldEmitter = {
       id: nextEmitterIdRef.current++,
       kind,
       ...position,
-      radius: .65 + radiusRef.current / 260 * .8,
-      strength: strengthRef.current,
+      radius: isSpeaker
+        ? 1.1 + radiusRef.current / 260 * .65
+        : .65 + radiusRef.current / 260 * .8,
+      strength: isSpeaker ? 1 : strengthRef.current,
       frequency: speakerBandRef.current,
+      speakerMode: "push",
       directionX: direction.x,
       directionY: direction.y,
       directionZ: direction.z,
@@ -688,13 +723,27 @@ export default function DustForge() {
     setMeshing(true);
     window.requestAnimationFrame(() => {
       const snapshot = particlesRef.current.map(({ x, y, z }) => ({ x, y, z }));
-      const mesh = buildSolidMesh(snapshot, meshResolution, smoothLevel);
+      const mesh = solidStyle === "burst"
+        ? buildParticleBurstMesh(
+            snapshot,
+            meshResolution,
+            burstNodeSize / 100,
+            burstStrutThickness / 100,
+          )
+        : buildSolidMesh(snapshot, meshResolution, smoothLevel, gooCharacter / 100);
       if (request !== meshRequestRef.current) return;
       meshRef.current = mesh;
       setMeshStats({ vertices: mesh.vertices.length, faces: mesh.faces.length });
       setMeshing(false);
     });
-  }, [meshResolution, smoothLevel]);
+  }, [
+    burstNodeSize,
+    burstStrutThickness,
+    gooCharacter,
+    meshResolution,
+    smoothLevel,
+    solidStyle,
+  ]);
 
   useEffect(() => {
     rebuildMeshRef.current = rebuildSolid;
@@ -720,12 +769,12 @@ export default function DustForge() {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `dustforge-solid-${mesh.faces.length}-faces.${format}`;
+    anchor.download = `dustforge-${solidStyle}-${mesh.faces.length}-faces.${format}`;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
-  }, []);
+  }, [solidStyle]);
 
   const resetCamera = useCallback(() => {
     cameraRef.current = { yaw: -.38, pitch: -.08, zoom: 1, panX: 0, panY: 0 };
@@ -1184,13 +1233,23 @@ export default function DustForge() {
             const wavelength = .14 + (1 - emitter.frequency) * .9;
             const wavePhase = along / wavelength * Math.PI * 2
               - now * (.011 + emitter.frequency * .038);
+            const speakerMode = emitter.speakerMode ?? "push";
+            const signedWave = Math.sin(wavePhase);
             const energy = amplitude
               * audioSensitivityRef.current
               * speakerGainRef.current
               * emitter.strength
               * envelope;
-            const pressure = (.32 + (.5 + Math.sin(wavePhase) * .5) * .68) * energy;
-            const forwardImpulse = pressure * (.0014 + resonance * .0024);
+            const pressurePolarity = speakerMode === "pull"
+              ? -1
+              : speakerMode === "wave"
+                ? signedWave
+                : speakerMode === "vortex"
+                  ? .18
+                  : 1;
+            const forwardImpulse = energy
+              * pressurePolarity
+              * (.0026 + resonance * .0042);
             particle.vx += emitter.directionX * forwardImpulse;
             particle.vy += emitter.directionY * forwardImpulse;
             particle.vz += emitter.directionZ * forwardImpulse;
@@ -1202,24 +1261,44 @@ export default function DustForge() {
               const vortexX = emitter.directionY * radialUnitZ - emitter.directionZ * radialUnitY;
               const vortexY = emitter.directionZ * radialUnitX - emitter.directionX * radialUnitZ;
               const vortexZ = emitter.directionX * radialUnitY - emitter.directionY * radialUnitX;
-              const vortexImpulse = Math.sin(wavePhase) * energy * (.0011 + resonance * .0018);
-              particle.vx += vortexX * vortexImpulse + radialUnitX * pressure * .00042;
-              particle.vy += vortexY * vortexImpulse + radialUnitY * pressure * .00042;
-              particle.vz += vortexZ * vortexImpulse + radialUnitZ * pressure * .00042;
+              const vortexScale = speakerMode === "vortex"
+                ? 1
+                : speakerMode === "wave"
+                  ? .45
+                  : .16;
+              const vortexPolarity = speakerMode === "wave" ? signedWave : 1;
+              const vortexImpulse = energy
+                * vortexScale
+                * vortexPolarity
+                * (.0018 + resonance * .003);
+              const spreadPolarity = speakerMode === "pull" ? -1 : 1;
+              const spreadImpulse = energy
+                * spreadPolarity
+                * (speakerMode === "vortex" ? .00018 : .00065);
+              particle.vx += vortexX * vortexImpulse + radialUnitX * spreadImpulse;
+              particle.vy += vortexY * vortexImpulse + radialUnitY * spreadImpulse;
+              particle.vz += vortexZ * vortexImpulse + radialUnitZ * spreadImpulse;
             }
-            const vibration = energy * resonance * .00068;
+            const vibration = energy * resonance * .00105;
             particle.vx += Math.sin(now * .047 + particle.seed) * vibration;
             particle.vy += Math.cos(now * .053 + particle.seed * .7) * vibration;
             particle.vz += Math.sin(now * .061 + particle.seed * 1.3) * vibration;
             particle.soundHue = emitter.frequency * 220;
             particle.soundMix = Math.max(
               particle.soundMix,
-              clamp(amplitude * envelope * (.3 + resonance), 0, 1),
+              clamp(
+                amplitude * envelope * (.35 + resonance) * Math.min(1.5, emitter.strength),
+                0,
+                1,
+              ),
             );
             continue;
           }
           if (distance >= emitter.radius || distance < .015) continue;
-          const falloff = (1 - distance / emitter.radius) ** 2;
+          const normalizedFalloff = 1 - distance / emitter.radius;
+          const falloff = emitter.kind === "speaker"
+            ? normalizedFalloff ** 1.35
+            : normalizedFalloff ** 2;
           const directionX = dx / distance;
           const directionY = dy / distance;
           const directionZ = dz / distance;
@@ -1253,25 +1332,49 @@ export default function DustForge() {
           const wavelength = .16 + (1 - emitter.frequency) * .96;
           const wavePhase = distance / wavelength * Math.PI * 2
             - now * (.009 + emitter.frequency * .035);
-          const pressure = Math.sin(wavePhase)
-            * amplitude
+          const speakerMode = emitter.speakerMode ?? "push";
+          const signedWave = Math.sin(wavePhase);
+          const pressurePolarity = speakerMode === "pull"
+            ? -1
+            : speakerMode === "wave"
+              ? signedWave
+              : speakerMode === "vortex"
+                ? .12
+                : 1;
+          const energy = amplitude
             * audioSensitivityRef.current
             * speakerGainRef.current
             * emitter.strength
             * falloff;
-          const impulse = pressure * (.001 + resonance * .0028);
+          const impulse = energy * pressurePolarity * (.0024 + resonance * .0044);
           particle.vx -= directionX * impulse;
           particle.vy -= directionY * impulse;
           particle.vz -= directionZ * impulse;
 
-          const vibration = Math.abs(pressure) * resonance * .00075;
+          if (speakerMode === "vortex") {
+            const outwardX = -directionX;
+            const outwardZ = -directionZ;
+            const horizontalDistance = Math.hypot(outwardX, outwardZ);
+            if (horizontalDistance > .008) {
+              const vortexImpulse = energy * (.0028 + resonance * .003);
+              particle.vx += -outwardZ / horizontalDistance * vortexImpulse;
+              particle.vz += outwardX / horizontalDistance * vortexImpulse;
+              particle.vy += -directionY * energy * .00045;
+            }
+          }
+
+          const vibration = energy * resonance * .00115;
           particle.vx += Math.sin(now * .041 + particle.seed) * vibration;
           particle.vy += Math.cos(now * .047 + particle.seed * .73) * vibration;
           particle.vz += Math.sin(now * .053 + particle.seed * 1.31) * vibration;
           particle.soundHue = emitter.frequency * 220;
           particle.soundMix = Math.max(
             particle.soundMix,
-            clamp(amplitude * falloff * (.25 + resonance * .95), 0, 1),
+            clamp(
+              amplitude * falloff * (.3 + resonance) * Math.min(1.5, emitter.strength),
+              0,
+              1,
+            ),
           );
         }
         const damping = .983 - particle.frozen * .065;
@@ -1396,17 +1499,18 @@ export default function DustForge() {
 
       if (solidifyRef.current && meshRef.current?.faces.length) {
         const mesh = meshRef.current;
-        const meshProjected = mesh.vertices.map((vertex) => transform(vertex, w, h));
-        const wireframeStride = Math.max(1, Math.ceil(mesh.faces.length / 7000));
+        const displayMesh = mesh.preview ?? mesh;
+        const meshProjected = displayMesh.vertices.map((vertex) => transform(vertex, w, h));
+        const wireframeStride = Math.max(1, Math.ceil(displayMesh.faces.length / 7000));
         const triangles: {
           a: number; b: number; c: number; z: number; light: number; outline: boolean;
         }[] = [];
-        for (let index = 0; index < mesh.faces.length; index++) {
-          const [a, b, c] = mesh.faces[index];
+        for (let index = 0; index < displayMesh.faces.length; index++) {
+          const [a, b, c] = displayMesh.faces[index];
           const pa = meshProjected[a], pb = meshProjected[b], pc = meshProjected[c];
           const screenArea = (pb.x - pa.x) * (pc.y - pa.y) - (pb.y - pa.y) * (pc.x - pa.x);
           if (screenArea >= -.01) continue;
-          const va = mesh.vertices[a], vb = mesh.vertices[b], vc = mesh.vertices[c];
+          const va = displayMesh.vertices[a], vb = displayMesh.vertices[b], vc = displayMesh.vertices[c];
           const abx = vb.x - va.x, aby = vb.y - va.y, abz = vb.z - va.z;
           const acx = vc.x - va.x, acy = vc.y - va.y, acz = vc.z - va.z;
           const nx = aby * acz - abz * acy;
@@ -1434,10 +1538,16 @@ export default function DustForge() {
           ctx.lineTo(b.x, b.y);
           ctx.lineTo(c.x, c.y);
           ctx.closePath();
-          ctx.fillStyle = `hsla(${158 + triangle.light * 10},55%,${9 + triangle.light * 19}%,.94)`;
+          const burstStyle = solidStyleRef.current === "burst";
+          const baseHue = burstStyle ? 188 : 148;
+          const saturation = burstStyle ? 62 : 58;
+          const baseLight = burstStyle ? 8 : 7;
+          ctx.fillStyle = `hsla(${baseHue + triangle.light * (burstStyle ? 22 : 28)},${saturation}%,${baseLight + triangle.light * 22}%,.95)`;
           ctx.fill();
           if (triangle.outline) {
-            ctx.strokeStyle = `rgba(112,246,194,${.06 + triangle.light * .1})`;
+            ctx.strokeStyle = burstStyle
+              ? `rgba(111,214,232,${.07 + triangle.light * .12})`
+              : `rgba(136,255,181,${.06 + triangle.light * .11})`;
             ctx.lineWidth = .45;
             ctx.stroke();
           }
@@ -1542,8 +1652,20 @@ export default function DustForge() {
               : emitter.kind === "repulsor"
                 ? "R"
                 : emitter.kind === "directionalSpeaker"
-                  ? "C"
-                  : "S",
+                  ? emitter.speakerMode === "pull"
+                    ? "C-"
+                    : emitter.speakerMode === "wave"
+                      ? "CW"
+                      : emitter.speakerMode === "vortex"
+                        ? "CV"
+                        : "C+"
+                  : emitter.speakerMode === "pull"
+                    ? "S-"
+                    : emitter.speakerMode === "wave"
+                      ? "SW"
+                      : emitter.speakerMode === "vortex"
+                        ? "SV"
+                        : "S+",
             center.x,
             center.y + .5,
           );
@@ -1819,6 +1941,8 @@ export default function DustForge() {
     : TOOLS.find((item) => item.id === tool)?.label ?? "Magnet";
   const meshQuality = meshResolution >= 88 ? "Ultra" : meshResolution >= 56 ? "High" : meshResolution >= 36 ? "Studio" : "Draft";
   const meshReady = solidify && !meshing && meshStats.faces > 0;
+  const burstNodeDiameter = 4.5 * burstNodeSize / 100;
+  const burstStrutDiameter = 2.1 * burstStrutThickness / 100;
 
   return (
     <main className="app-shell">
@@ -1976,6 +2100,9 @@ export default function DustForge() {
             <small className="emitter-help">
               LEFT place/select/drag · RIGHT marker remove · Cannon aims toward scene center
             </small>
+            <small className="emitter-help">
+              Each speaker has its own area, power, frequency, and Push/Pull/Wave/Vortex mode.
+            </small>
             <label className="rail-control">
               <span>Placement depth</span><b>{placementDepth > 0 ? "+" : ""}{placementDepth}</b>
               <input
@@ -2053,6 +2180,83 @@ export default function DustForge() {
                     />
                   </label>
                 ))}
+                <p className="emitter-editor-subhead">INDIVIDUAL FIELD</p>
+                <label className="rail-control">
+                  <span>Effect area</span>
+                  <b>{selectedEmitter.radius.toFixed(2)}</b>
+                  <input
+                    aria-label="Selected effector effect area"
+                    type="range"
+                    min="25"
+                    max="350"
+                    step="1"
+                    value={Math.round(selectedEmitter.radius * 100)}
+                    onChange={(event) => {
+                      updateSelectedEmitterSettings({
+                        radius: clamp(+event.target.value / 100, .25, 3.5),
+                      });
+                    }}
+                  />
+                </label>
+                <label className="rail-control">
+                  <span>Individual power</span>
+                  <b>{Math.round(selectedEmitter.strength * 100)}%</b>
+                  <input
+                    aria-label="Selected effector individual power"
+                    type="range"
+                    min="0"
+                    max="300"
+                    step="1"
+                    value={Math.round(selectedEmitter.strength * 100)}
+                    onChange={(event) => {
+                      updateSelectedEmitterSettings({
+                        strength: clamp(+event.target.value / 100, 0, 3),
+                      });
+                    }}
+                  />
+                </label>
+                {(selectedEmitter.kind === "speaker"
+                  || selectedEmitter.kind === "directionalSpeaker") && (
+                  <>
+                    <fieldset
+                      className="speaker-mode-choice"
+                      aria-label="Selected speaker force mode"
+                    >
+                      {SPEAKER_FORCE_MODES.map((mode) => (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          className={(selectedEmitter.speakerMode ?? "push") === mode.id
+                            ? "active"
+                            : ""}
+                          aria-pressed={(selectedEmitter.speakerMode ?? "push") === mode.id}
+                          onClick={() => updateSelectedEmitterSettings({
+                            speakerMode: mode.id,
+                          })}
+                        >
+                          {mode.label}
+                        </button>
+                      ))}
+                    </fieldset>
+                    <label className="rail-control">
+                      <span>Frequency</span>
+                      <b>{speakerFrequencyLabel(selectedEmitter.frequency)}</b>
+                      <input
+                        aria-label="Selected speaker individual frequency"
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={Math.round(selectedEmitter.frequency * 100)}
+                        onChange={(event) => {
+                          updateSelectedEmitterSettings({
+                            frequency: clamp(+event.target.value / 100, 0, 1),
+                          });
+                        }}
+                      />
+                    </label>
+                  </>
+                )}
                 <small>Drag the selected marker to move in view · use X/Y/Z for exact depth</small>
                 <button
                   type="button"
@@ -2099,9 +2303,9 @@ export default function DustForge() {
               />
             </label>
             <label className="rail-control">
-              <span>Speaker gain</span><b>{speakerGain}%</b>
+              <span>Master speaker gain</span><b>{speakerGain}%</b>
               <input
-                aria-label="Speaker effector gain"
+                aria-label="Master speaker effector gain"
                 type="range"
                 min="0"
                 max="200"
@@ -2484,13 +2688,41 @@ export default function DustForge() {
           <section className="mesh-panel" aria-label="Solid mesh controls" hidden={!solidify}>
             <div className="mesh-panel-head">
               <div>
-                <span>SOLID SURFACE</span>
-                <strong>{meshing ? "Building mesh…" : meshReady ? "Watertight mesh ready" : "Preparing surface…"}</strong>
+                <span>{solidStyle === "goo" ? "ORGANIC GOO" : "PARTICLE BURST"}</span>
+                <strong>
+                  {meshing
+                    ? "Building printable mesh…"
+                    : meshReady
+                      ? solidStyle === "goo"
+                        ? "Watertight organic shell ready"
+                        : "Closed nodes + reinforced struts ready"
+                      : "Preparing printable geometry…"}
+                </strong>
               </div>
               <i className={meshing ? "working" : "ready"} aria-hidden="true" />
             </div>
+            <fieldset className="mesh-style-choice" aria-label="Solidification style">
+              <button
+                type="button"
+                className={solidStyle === "goo" ? "active" : ""}
+                aria-pressed={solidStyle === "goo"}
+                onClick={() => setSolidStyle("goo")}
+              >
+                <b>GOO</b>
+                <span>blobby shell</span>
+              </button>
+              <button
+                type="button"
+                className={solidStyle === "burst" ? "active" : ""}
+                aria-pressed={solidStyle === "burst"}
+                onClick={() => setSolidStyle("burst")}
+              >
+                <b>BURST</b>
+                <span>balls + struts</span>
+              </button>
+            </fieldset>
             <label className="mesh-control">
-              <span>Polygon density</span>
+              <span>{solidStyle === "goo" ? "Surface density" : "Primitive detail"}</span>
               <b>{meshQuality} · {meshResolution}</b>
               <input
                 aria-label="Mesh polygon density"
@@ -2502,23 +2734,78 @@ export default function DustForge() {
                 onChange={(event) => setMeshResolution(+event.target.value)}
               />
             </label>
-            <label className="mesh-control">
-              <span>Smoothing</span>
-              <b>{smoothLevel === 0 ? "Off" : `${smoothLevel} passes`}</b>
-              <input
-                aria-label="Mesh smoothing passes"
-                type="range"
-                min="0"
-                max="8"
-                step="1"
-                value={smoothLevel}
-                onChange={(event) => setSmoothLevel(+event.target.value)}
-              />
-            </label>
+            {solidStyle === "goo" ? (
+              <>
+                <label className="mesh-control">
+                  <span>Goo character</span>
+                  <b>{gooCharacter}%</b>
+                  <input
+                    aria-label="Organic goo character"
+                    type="range"
+                    min="0"
+                    max="140"
+                    step="1"
+                    value={gooCharacter}
+                    onChange={(event) => setGooCharacter(+event.target.value)}
+                  />
+                </label>
+                <label className="mesh-control">
+                  <span>Surface relaxation</span>
+                  <b>{smoothLevel === 0 ? "Off" : `${smoothLevel} passes`}</b>
+                  <input
+                    aria-label="Mesh smoothing passes"
+                    type="range"
+                    min="0"
+                    max="8"
+                    step="1"
+                    value={smoothLevel}
+                    onChange={(event) => setSmoothLevel(+event.target.value)}
+                  />
+                </label>
+                <small className="mesh-print-note">
+                  Organic lobes preserve the particle silhouette while relaxation rounds the joins.
+                </small>
+              </>
+            ) : (
+              <>
+                <label className="mesh-control">
+                  <span>Particle ball size</span>
+                  <b>{burstNodeDiameter.toFixed(1)} mm</b>
+                  <input
+                    aria-label="Printable particle ball size"
+                    type="range"
+                    min="50"
+                    max="180"
+                    step="5"
+                    value={burstNodeSize}
+                    onChange={(event) => setBurstNodeSize(+event.target.value)}
+                  />
+                </label>
+                <label className="mesh-control">
+                  <span>Connector thickness</span>
+                  <b>{burstStrutDiameter.toFixed(1)} mm</b>
+                  <input
+                    aria-label="Printable connector thickness"
+                    type="range"
+                    min="60"
+                    max="180"
+                    step="5"
+                    value={burstStrutThickness}
+                    onChange={(event) => setBurstStrutThickness(+event.target.value)}
+                  />
+                </label>
+                <small className="mesh-print-note">
+                  Every particle becomes a closed ball connected to a reinforced center hub by a tapered strut.
+                </small>
+              </>
+            )}
             <div className="mesh-metrics">
               <span><b>{meshStats.vertices.toLocaleString()}</b> vertices</span>
               <span><b>{meshStats.faces.toLocaleString()}</b> triangles</span>
-              <span><b>50</b> mm scale</span>
+              <span>
+                <b>{solidStyle === "burst" ? burstStrutDiameter.toFixed(1) : "50"}</b>
+                {solidStyle === "burst" ? "mm strut" : "mm scale"}
+              </span>
             </div>
             <div className="mesh-actions">
               <button onClick={rebuildSolid} disabled={meshing}>↻ REMESH</button>

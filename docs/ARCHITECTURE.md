@@ -55,16 +55,24 @@ values use refs so frame updates do not cause React renders.
 
 ## Solid mesh pipeline
 
-`app/mesh.ts` reconstructs a closed surface from the outer portion of the point
-cloud. It samples particle radii over a spherical latitude/longitude topology,
-connects adjacent samples into consistently wound triangles, and caps both
-poles. Every generated edge is shared by exactly two faces.
+`app/mesh.ts` supports two solidification pipelines.
 
-Optional Laplacian smoothing averages each vertex with its mesh neighbors and
-rescales each pass to preserve the model's mean radius. The same indexed mesh is
-used by the Canvas 2D shaded preview and the OBJ/STL serializers, so exported
-geometry matches the solid preview. The STL and OBJ coordinates use a 50-unit
-output scale.
+**Goo** samples outer particle radii over an even cube-sphere topology. A
+deterministic directional field and a small set of particle-derived lobe seeds
+add organic bulges before feature-preserving radial relaxation. Shared
+cube-face directions reuse vertices, so every generated edge belongs to
+exactly two triangles and no latitude pole collects an entire ring.
+
+**Particle Burst** appends a closed icosphere for every particle, a subdivided
+icosphere at the point-cloud centroid, and a closed tapered polygonal strut from
+each node toward that hub. Strut endpoints penetrate the node and hub to give
+slicers overlapping printable volumes rather than zero-thickness contact.
+Primitive detail is bounded to control memory at high particle counts.
+
+Dense Burst meshes carry a separate closed preview geometry containing a
+representative subset of nodes. Canvas rendering uses that preview, while OBJ
+and STL serialization always uses the full geometry. The STL and OBJ
+coordinates use a 50-unit output scale.
 
 ## Interaction model
 
@@ -91,9 +99,11 @@ contributions are combined and capped before particle integration.
 
 The audio subsystem uses a Web Audio analyser for frequency energy, maps low
 frequencies to red and high frequencies to blue, and feeds radial speakers,
-directional sound cannons, vibration, and wavelength trails. Canvas recording
-uses `captureStream` and `MediaRecorder`, adding the loaded audio stream when
-available.
+directional sound cannons, vibration, and wavelength trails. Each speaker
+emitter owns its effect radius, power, frequency band, and push, pull, wave, or
+vortex behavior; a separate master gain caps the combined audio-field response.
+Canvas recording uses `captureStream` and `MediaRecorder`, adding the loaded
+audio stream when available.
 
 When a sculpt gesture ends, a summary event is appended to React state. The
 event timeline supports branching: sculpting after undo drops events beyond the

@@ -18,14 +18,16 @@ storage.
 - Adjustable brush radius, force, depth haze, and particle count
 - Orbit, pan, zoom, grid, and camera-reset controls
 - Persistent movable 3D gravity, repulsion, speaker, and directional sound
-  effectors with precise X/Y/Z positioning
+  effectors with precise X/Y/Z positioning and per-speaker area, power,
+  frequency, and push/pull/wave/vortex response
 - Stackable global attractor, repulsor, spinner, and galaxy fields with
   critical-mass bursts
 - Music-reactive particle color, vibration, wavelength trails, and WebM video
   recording
 - Undo, redo, scrub, and replay for the in-memory stroke history
 - Responsive canvas rendering for 800–10,000 particles
-- Watertight solid mesh generation with density and volume-preserving smoothing controls
+- Dual printable mesh styles: an organic watertight Goo shell and a Particle
+  Burst made from enlarged nodes, a center hub, and reinforced tapered struts
 - OBJ and STL export at a consistent 50 mm model scale
 - Server-rendered application shell with Open Graph metadata
 - Cloudflare Worker and OpenAI Sites-compatible build output
